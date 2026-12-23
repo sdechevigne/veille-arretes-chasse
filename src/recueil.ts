@@ -1,4 +1,5 @@
 // Découpage d'un recueil des actes administratifs (RAA) en actes : par sommaire si possible, sinon par en-têtes.
+import { sansAccents } from './texte.ts'
 import { parleDeChasse } from './lexique.ts'
 import type { PageTexte } from './types.ts'
 
@@ -10,7 +11,6 @@ const RE_LIGNE_SOMMAIRE = /^(.+?)[_-]*[\s.…][\s.…_-]*(\d{1,3})\s*$/
 const RE_SUITE_DE_TITRE = /^(?:\p{Ll}|20\d\d\b)/u
 const RE_MOT_SOMMAIRE = /\bsommaire\b/
 const RE_ENTETE = /^\s*(ARR[ÊE]T[ÉE]\s*(PR[ÉE]FECTORAL|N\s*°|n\s*°|INTER)|Arr[êe]t[ée]\s+(n\s*°|pr[ée]fectoral|portant|relatif|modifiant))/im
-const sansAccents = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
 // Lit le sommaire (lignes après le mot « SOMMAIRE »). Un titre sur deux lignes (la 2e commence en minuscule ou par une année) est recollé ;
 // une entrée dont la page décroît est ignorée, les suivantes continuent.

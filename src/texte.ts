@@ -1,4 +1,7 @@
 // Normalisation du texte OCR et recherche tolérante d'une citation. Module pur.
+/** Lettres sans leurs accents (casse et ponctuation conservées). */
+export const sansAccents = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+
 export function normaliser(t: string): string {
   return t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
     .replace(/[’‘ʼ`´]/g, "'")

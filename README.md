@@ -4,13 +4,30 @@ Veille automatique des arrêtés préfectoraux de chasse pour Mes Chasses.
 
 ## Fonctionnement
 
-1. **Collecte** : parcours des pages officielles (préfectures, recueils des actes administratifs, fédérations de chasseurs) pour repérer les documents publiés.
-2. **Empreinte** : chaque document téléchargé reçoit une empreinte SHA-256 ; un document déjà connu n'est pas retraité.
-3. **Archive** : l'original est conservé dans un stockage objet (R2) sous une clé stable.
-4. **Lecture mécanique** : extraction du texte (natif ou OCR), détection du type d'acte, de la saison, du numéro et de la date.
-5. **File à lire** : les documents pertinents sont déposés dans une file de relecture ; les autres sont ignorés avec leur motif.
-6. **Lecture Claude** : chaque document de la file est lu par Claude, via un opencode V2 local isolé de la machine Manta (abonnement Claude et rotation des sièges par le plugin `manta-claude-max`) lancé la nuit par `scripts/lecture-nocturne.sh`, à partir d'un dossier minimal ; la proposition est contrôlée puis décidée en base (publiée, publiée avec note ou en attente de vérification). Contrôle des preuves aiguillé selon la page en échec : texte natif → une relance Opus au plus par document ; page scannée (OCR) → relecture Sonnet sur l'image de la page (une seconde seulement si la première diffère de la lecture texte) ; pages OCR signalées illisibles par Claude relues de même. Arrêt propre au quota de l'abonnement ou au budget de tokens du passage.
-7. **Notification** : un webhook Manta signé (HMAC-SHA256) signale les propositions à vérifier et l'arrêt au quota ou au budget de tokens ; le lundi, un bilan hebdomadaire.
+1. **Collecte** (GitHub Actions, chaque jour de mars à septembre, le lundi le reste de l'année) : parcours des pages officielles (préfectures, recueils des actes administratifs, fédérations de chasseurs). Chaque PDF reçoit une empreinte SHA-256 ; un document déjà connu n'est pas retraité ; l'original est archivé dans R2.
+2. **Lecture mécanique** (même job) : texte (natif ou OCR), type d'acte, département, numéro, date. La **saison est lue dans l'acte** (son objet), jamais déduite de la date du jour ; sans saison écrite, c'est la saison de campagne (bascule au 1er avril). Les documents pertinents vont dans la file `a_lire`, les autres sont ignorés avec leur motif.
+3. **Lecture Claude** (machine Manta, chaque nuit) : chaque document de la file est lu à partir d'un dossier minimal ; chaque date doit être prouvée par une citation retrouvée dans le texte (contrôle C1), puis la base applique ses propres contrôles (C2 à C6) et décide : publiée, publiée avec note, ou en attente de vérification.
+4. **Alertes** : webhook Manta signé (HMAC-SHA256). Propositions à vérifier, passage de nuit en échec, **collecte incomplète**, et bilan du lundi.
+
+Règles de sûreté, à ne pas contourner :
+
+- une date n'entre au calendrier que prouvée sur le texte de l'acte lu ; il n'existe aucun raccourci « projet → signé » ;
+- un modificatif sans version publiée de la même saison n'est jamais lu comme un arrêté complet : il attend ;
+- saison lue dans l'acte différente de celle du document, acte trop long, lecture sans date : `en_attente`, à traiter à la main ;
+- une panne passagère est rejouée (3 essais), une erreur déterministe ne l'est pas ;
+- trois pannes du lecteur d'affilée arrêtent le passage de nuit (`arretPanne`) au lieu d'user toute la file ;
+- tant que le réglage en base est « observation », rien n'est écrit au calendrier : les propositions attendent une validation.
+
+## Préparer une campagne (liste de contrôle, vers le 1er mars)
+
+Rien n'est à changer dans le code d'une saison à l'autre : aucune saison n'y est écrite.
+
+1. **Accès français** : vérifier que la collecte voit les préfectures. Lancer le workflow à la main sur deux départements (`departements: 24,50`) ; il doit finir vert. Rouge avec « pas d'accès français » : renouveler le compte hide.me ou poser le secret `VEILLE_PROXY_URL` (voir plus bas).
+2. **Sources** : lire le dernier bilan (`etat/dernier-bilan.json`). `sources.fichiersDirects` doit être à 0 : une source qui pointe vers un fichier PDF fixe ne verra jamais l'arrêté suivant, il faut y mettre la page qui publie les arrêtés (table `arretes_sources`). `sources.muettes` et `sources.enPanne` doivent être proches de 0.
+3. **Lecture de nuit** : `systemctl --user list-timers | grep veille` sur la machine Manta, puis un essai (`systemctl --user start veille-arretes-lecture.service`).
+4. **Modèles** : si les modèles Claude ont changé, poser `VEILLE_MODELE_SONNET` / `VEILLE_MODELE_OPUS` dans le fichier de secrets de la machine (aucune modification de code).
+5. **Planning GitHub** : vérifier qu'il est actif (dernière section).
+6. Pendant la campagne, le bilan du lundi dit où on en est : arrêtés signés, en projet, départements sans arrêté, propositions à trancher, alertes.
 
 ## Commandes
 
@@ -23,15 +40,14 @@ npm run typecheck    # vérification des types
 
 Commandes du robot (`npm run -s veille -- <commande>` ; `-s` retire l'en-tête de npm quand on lit le JSON produit) :
 
-- `collecter [--departements 24,50] [--sans-proxy] [--sortie-france] [--budget-min N]` : collecte des documents. Sans proxy, les sources `.gouv.fr` sont écartées ; `--sortie-france` (posé par le workflow une fois la sortie hide.me vérifiée en France) les rétablit en trafic direct ; `--sans-proxy` explicite reste prioritaire.
-- `lire [--limite N] [--budget-min N]` : lecture mécanique (texte, type, saison) ; dépose aussi dans R2 le PNG des pages scannées retenues (`<sha256>.page-<n>.png`), relu par le contrôle C1 de `lire-claude` (la machine de lecture Claude n'a pas poppler).
+- `collecter [--departements 24,50] [--sans-proxy] [--sortie-france] [--budget-min N]` : collecte des documents. Sans proxy, les sources `.gouv.fr` sont écartées ; `--sortie-france` (posé par le workflow une fois la sortie hide.me vérifiée en France) les rétablit en trafic direct ; `--sans-proxy` explicite reste prioritaire. La sortie JSON porte `alertes` : ce qui rend le passage incomplet (préfectures non visitées, majorité de sources en échec, budget épuisé) ; le workflow finit alors en échec et prévient. Recueils : mois courant et précédent, plus les mois manqués depuis la dernière visite réussie (12 au plus). Un PDF déjà archivé est revu une fois par cycle de 30 jours (contenu remplacé sous la même adresse).
+- `lire [--limite N] [--budget-min N]` : lecture mécanique (texte, type, saison) ; une panne passagère laisse le document à extraire (3 essais avant `erreur`), un document trop long passe `en_attente` ; dépose aussi dans R2 le PNG des pages scannées retenues (`<sha256>.page-<n>.png`), relu par le contrôle C1 de `lire-claude` (la machine de lecture Claude n'a pas poppler).
 - `images-pages [--limite N] [--budget-min N]` : rattrapage des images manquantes des documents déjà `a_lire` (`--limite` compte les documents traités), lancé **chaque jour** par le workflow (job `images`, budget 40 min), indépendamment du rythme de collecte : un rattrapage coupé par son budget reprend le lendemain ; JSON `{ documents, images, erreurs, sortis }`, code 0 même si un document échoue : une panne passagère (R2, délai, pdftoppm impossible à lancer ou tué, disque plein) compte dans `erreurs` et le document est repris le lendemain ; un rendu impossible (pdftoppm a tourné et sort avec un code non nul : page hors du PDF, PDF corrompu) le sort de la file (`en_attente`, motif « image de la page N impossible à produire : … », à traiter à la main), compté dans `sortis`.
 - `lire-claude [--limite N] [--budget-min N] [--budget-tokens N] [--departements 24,50]` : lecture Claude de la file ; statistiques JSON seules sur la sortie standard (journal sur la sortie d'erreur), tokens détaillés (`input`, `output`, `cache_creation`, `cache_read`), code 0 même à l'arrêt au quota (`arretQuota`) ou au budget de tokens (`arretBudget` : tous compteurs confondus, vérifié avant chaque document ; `scripts/lecture-nocturne.sh` passe 2 000 000).
 - `dossier --id <uuid>` : affiche le dossier qui serait envoyé à Claude pour un document (mode, estimation de tokens, texte), sans appel Claude.
-- `notifier --fichier lecture-claude.json` : notification Manta des propositions à vérifier (ignorée sans webhook configuré) ; appelée par `scripts/lecture-nocturne.sh` après `lire-claude`, plus par le workflow.
-- `sante` : sources en panne et documents des 7 derniers jours.
-- `bilan [--notifier] [--etat etat/dernier-bilan.json]` : bilan des 7 derniers jours (documents, propositions par décision, tokens consommés), en comptes uniquement ; `--etat` écrit le fichier commité chaque lundi. La couverture des départements sans arrêté annuel en campagne n'est pas encore calculée.
-- `amorcer [--fichier arretes.json]` : SQL d'amorçage des sources.
+- `notifier --fichier lecture-claude.json` : notification Manta de fin de lecture (ignorée sans webhook configuré ; silencieuse quand le passage n'a rien traité ni rien arrêté) ; appelée par `scripts/lecture-nocturne.sh` après chaque `lire-claude`. « Publiée » y désigne une proposition réellement écrite au calendrier ; en mode observation, les propositions sans réserve sont annoncées « à valider ».
+- `bilan [--notifier] [--etat etat/dernier-bilan.json]` : bilan en comptes uniquement (le fichier est public) : documents et propositions des 7 derniers jours, stocks (à lire, en retard, à traiter à la main, en erreur, propositions à trancher), couverture de la saison de campagne (arrêtés signés, en projet, départements sans arrêté), état des sources (en panne, muettes depuis plus de 14 jours, fichiers PDF fixes) et `alertes`. `--etat` écrit le fichier commité chaque lundi.
+- `amorcer [--fichier arretes.json] [--saison 2026-2027]` : SQL d'amorçage des sources depuis les adresses des arrêtés d'une saison (par défaut la dernière saison publiée), à relire avant de l'appliquer. Une fédération connue par un fichier PDF direct est notée « à remplacer par la page de la fédération ».
 
 ## Secrets attendus (variables d'environnement, valeurs jamais commitées)
 
@@ -41,14 +57,15 @@ Commandes du robot (`npm run -s veille -- <commande>` ; `-s` retire l'en-tête d
 - `R2_ACCESS_KEY_ID`
 - `R2_SECRET_ACCESS_KEY`
 - `R2_VEILLE_BUCKET`
-- `VEILLE_PROXY_URL` (optionnel, secours) : proxy HTTP français, lu seulement quand la sortie hide.me n'est pas active (lancement manuel sans compte hide.me). Il ne conditionne plus le cron.
-- `HIDEME_USER`, `HIDEME_PASSWORD` : compte hide.me (formule gratuite, serveur `free-fr.hideservers.net`), utilisés par le workflow pour sortir par la France. Sans `HIDEME_USER`, le cron est suspendu ; le lancement manuel reste possible.
+- `VEILLE_PROXY_URL` (optionnel) : proxy HTTP français. S'il est posé, le workflow l'utilise seul, sans hide.me.
+- `HIDEME_USER`, `HIDEME_PASSWORD` : compte hide.me (serveur `free-fr.hideservers.net`), utilisés par le workflow pour sortir par la France quand aucun proxy n'est posé. Sans accès français vérifié, la collecte planifiée finit en échec (voir « Accès aux sites des préfectures »).
+- `VEILLE_MODELE_SONNET`, `VEILLE_MODELE_OPUS` (optionnels, machine Manta) : identifiants des modèles de lecture, pour suivre un changement de modèles sans toucher au code.
 - `VEILLE_OPENCODE_URL`, `VEILLE_OPENCODE_PASSWORD` (mot de passe facultatif) : adresse et accès de l'opencode local utilisé par `lire-claude` ; posés par `scripts/lecture-nocturne.sh`, jamais à la main. Sans URL, `lire-claude` s'arrête (code 2).
 - `MANTA_WEBHOOK_URL`, `MANTA_WEBHOOK_SECRET` (optionnels) : webhook de notification et sa clé de signature ; absents, les notifications sont ignorées. Sur la machine Manta, le fichier de secrets porte l'adresse locale `http://127.0.0.1:8787/hook/<jeton>` (la machine se notifie elle-même, sans passer par Internet) ; GitHub garde l'adresse publique, pour le bilan hebdomadaire.
 
 ## Lecture nocturne sur la machine Manta
 
-Chaque nuit à 02:30 (Paris), `scripts/lecture-nocturne.sh` lit la file avec Claude : il met le code à jour (`git fetch`, borné à 60 s, + avance rapide seulement ; si le réseau ou le clone l'empêche, il continue avec le code présent et le signale sur la sortie d'erreur), réinstalle les dépendances si le verrou a changé (`npm ci --ignore-scripts` : aucun script d'installation de paquet n'est exécuté), lance un opencode V2 isolé (port libre, mot de passe aléatoire transmis à `curl` par `-K -` et non en argument, dossier de travail vide, environnement minimal sans aucun secret du robot, configuration `opencode/opencode.jsonc` avec mises à jour automatiques coupées (`"update": "disable"` + `OPENCODE_DISABLE_AUTOUPDATE=1`) et partage coupé ; seule la version de la CLI Claude `ANTHROPIC_CLI_VERSION` est reprise de l'environnement effectif de l'unité `opencode-serve`, sans quoi le plugin `manta-claude-max` annonce sa version intégrée, refusée par les modèles récents — absente, avertissement et lancement sans), exécute `lire-claude` puis `notifier` si besoin (propositions à vérifier, documents sans lecture, en erreur ou en attente d'images de pages, arrêt au quota ou au budget), et arrête opencode. Un document dont une page scannée (OCR ou OCR en échec) n'a pas encore son image n'est pas envoyé à Claude (vérification avant tout appel, sauf ponctuel et raccourci projet → signé, qui ne relisent jamais d'image) : il reste à lire, sans décision ni erreur, et il est repris le lendemain, une fois l'image produite par `images-pages`. Un payload refusé par la validation du robot (par exemple « signé » sans date de signature, aucune période datée) est déterministe : le document passe `en_attente` avec le motif (à traiter à la main, compté dans `sansLecture`) et n'est plus relu ; seules les pannes passagères (réseau, délai, CLI) sont rejouées. Code de sortie 0 même au quota ou au budget.
+Chaque nuit à 02:30 (Paris), `scripts/lecture-nocturne.sh` lit la file avec Claude : il met le code à jour (`git fetch`, borné à 60 s, + avance rapide seulement ; si le réseau ou le clone l'empêche, il continue avec le code présent et le signale sur la sortie d'erreur), réinstalle les dépendances si le verrou a changé (`npm ci --ignore-scripts` : aucun script d'installation de paquet n'est exécuté), lance un opencode V2 isolé (port libre, mot de passe aléatoire transmis à `curl` par `-K -` et non en argument, dossier de travail vide, environnement minimal sans aucun secret du robot, configuration `opencode/opencode.jsonc` avec mises à jour automatiques coupées (`"update": "disable"` + `OPENCODE_DISABLE_AUTOUPDATE=1`) et partage coupé ; seule la version de la CLI Claude `ANTHROPIC_CLI_VERSION` est reprise de l'environnement effectif de l'unité `opencode-serve`, sans quoi le plugin `manta-claude-max` annonce sa version intégrée, refusée par les modèles récents — absente, avertissement et lancement sans), exécute `lire-claude` puis `notifier` (qui se tait si le passage n'a rien traité ni rien arrêté), et arrête opencode. Un document dont une page scannée (OCR ou OCR en échec) n'a pas encore son image n'est pas envoyé à Claude (vérification avant tout appel, sauf acte ponctuel, qui ne relit jamais d'image) : il reste à lire, sans décision ni erreur, et il est repris le lendemain, une fois l'image produite par `images-pages`. Un payload refusé par la validation du robot (par exemple « signé » sans date de signature, aucune période datée) est déterministe : le document passe `en_attente` avec le motif (à traiter à la main, compté dans `sansLecture`) et n'est plus relu ; seules les pannes passagères (réseau, délai, CLI) sont rejouées. Code de sortie 0 même au quota ou au budget.
 
 Échec d'un passage (code non nul : mise à jour du code, `npm ci`, plugin `manta-claude-max` introuvable, démarrage d'opencode, fournisseur `anthropic` jamais activé, plantage de `lire-claude`, arrêt par délai de systemd) : une notification « passage nocturne en échec : <étape> » part par `scripts/notifier-echec.mjs` (node seul, sans dépendance, donc même si `npm ci` a échoué), puis le script sort avec le code d'échec pour que systemd l'enregistre. Sans fichier de secrets lisible (code 2), aucune notification n'est possible : seul le journal systemd le dit.
 
@@ -68,7 +85,7 @@ Déploiement :
 mkdir -p ~/.config/systemd/user
 install -m 0644 systemd/veille-arretes-lecture.{service,timer} ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now veille-arretes-lecture.timer
-systemctl --user list-timers | grep veille    # prochaine exécution : 02:30 Paris
+systemctl --user list-timers | grep veille    # prochaine exécution : 02:30 Paris (un passage manqué, machine éteinte, part au réveil)
 ```
 
 Exploitation :
@@ -86,16 +103,20 @@ Au démarrage, opencode V2 ouvre son port puis construit le registre des fournis
 
 Les préfectures (`*.gouv.fr`) refusent les adresses de serveurs hors de France.
 
-Le workflow ouvre une connexion hide.me vers la France (client Linux officiel `eventure/hide.client.linux`, serveur gratuit `free-fr.hideservers.net`) avant la collecte et la referme juste après (lecture mécanique, images et santé n'utilisent que R2 et Supabase, hors VPN). Recette et pièges : `docs/superpowers/specs/2026-10-14-veille-arretes-chasse-acces-prefectures.md` §2 du dépôt meschasses. Points d'attention :
+Deux moyens, dans cet ordre :
+
+1. le secret `VEILLE_PROXY_URL` (proxy HTTP français) : s'il est posé, le workflow l'utilise seul ;
+2. sinon, une connexion hide.me vers la France (client Linux officiel `eventure/hide.client.linux`, serveur `free-fr.hideservers.net`), ouverte avant la collecte et refermée juste après (lecture mécanique et images n'utilisent que R2 et Supabase, hors VPN). Recette et pièges : `docs/superpowers/specs/2026-10-14-veille-arretes-chasse-acces-prefectures.md` §2 du dépôt meschasses.
+
+**Une collecte qui n'a pas vu les préfectures finit en échec.** Si hide.me ne donne pas de sortie française (client, jeton, pays de sortie), la collecte visite quand même les fédérations, la lecture mécanique traite ce qui a été trouvé, puis l'étape « Passage complet ? » met le job en échec et envoie « collecte incomplète : N source(s) de préfecture non visitée(s) : pas d'accès français ». Le bilan du lundi le redit tant que les sources restent muettes. (En 2026, la formule gratuite de hide.me a cessé de répondre le 2 novembre et la collecte est restée verte sept semaines : c'est ce que cette règle empêche.)
+
+Points d'attention de la connexion hide.me :
 
 - le client exige un terminal pour demander son jeton (lancé dans `script -qec`, délai maximal de 90 s) ;
 - les identifiants passent par un fichier de configuration (jamais en argument de commande) ;
 - l'étape « Connexion France » attend « Link: Up » dans le journal hide.me, puis vérifie le pays de sortie par Cloudflare (`https://www.cloudflare.com/cdn-cgi/trace`, ligne `loc=FR`), puis par `https://ipinfo.io/country` si Cloudflare ne répond pas `FR` ; la collecte reçoit alors `--sortie-france` ;
-- une étape hide.me en échec (client, jeton ou sortie non française, avec diagnostic réseau et fin du journal filtrée) ne coupe pas le job : la collecte tourne sans `--sortie-france` (sources `.gouv.fr` écartées) et la suite du job continue ;
 - tout le trafic de la machine (Supabase, R2) passe par le VPN pendant la collecte ; la machine GitHub est jetable, rien à restaurer ;
-- lancement manuel avec l'option `sans_proxy` : pas de connexion hide.me, sources `.gouv.fr` écartées (fédérations seulement) ; sans compte hide.me, `VEILLE_PROXY_URL` sert de secours.
-
-Si les préfectures bloquent `free-fr`, les sources `prefecture_*` apparaîtront en erreur réseau : appliquer les plans de secours du document de référence (§3).
+- lancement manuel avec l'option `sans_proxy` : fédérations seulement, par choix ; ce passage-là reste vert.
 
 ## Spécification
 

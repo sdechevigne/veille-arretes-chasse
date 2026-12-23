@@ -1,4 +1,5 @@
 // Classement d'un document par motifs textuels, métadonnées d'en-tête, garde département / saison.
+import { sansAccents as sansAccentsBrut } from './texte.ts'
 import { parleDeChasse } from './lexique.ts'
 import { saisonsDepuisTexte } from './saison.ts'
 import type { TypeDetecte } from './types.ts'
@@ -7,7 +8,7 @@ const MOIS: Record<string, string> = { janvier: '01', fevrier: '02', mars: '03',
 // Abréviations de mois fréquentes dans les blocs de signature (« 6 AVR. 2026 »).
 const MOIS_ABREGES: Record<string, string> = { janv: '01', fevr: '02', avr: '04', juil: '07', sept: '09', oct: '10', nov: '11', dec: '12' }
 // Sans accents, apostrophes typographiques ramenées à « ' » (l’arrêté OCR/PDF utilise ’).
-const sansAccents = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘´`]/g, "'")
+const sansAccents = (s: string) => sansAccentsBrut(s).replace(/[’‘´`]/g, "'")
 const tete = (texte: string, n = 40) => texte.split('\n').map(l => l.trim()).filter(Boolean).slice(0, n).join('\n')
 
 // Bloc de signature : « Fait à Nancy, le 12 mai 2026 ». L'OCR écrit aussi « Nancy,le », « Fait, le » (lieu absent) ; la ligne commence par « Fait ».

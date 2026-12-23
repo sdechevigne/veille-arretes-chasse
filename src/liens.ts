@@ -1,12 +1,13 @@
 // Extraction des liens utiles sur une page de préfecture (gabarit DSFR : fr-card__link, fr-link, fr-pagination__link).
 // Pas de parseur DOM : les pages sont régulières, des expressions suffisent et restent lisibles.
+import { sansAccents as sansAccentsBrut } from './texte.ts'
 export interface Lien { url: string; texte: string }
 export interface Liens { pdfs: Lien[]; sousPages: Lien[]; pagination: string[] }
 
 const RE_A = /<a\b([^>]*)href="([^"]+)"([^>]*)>([\s\S]*?)<\/a>/gi
 const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre']
 
-const sansAccents = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const sansAccents = (s: string) => sansAccentsBrut(s).toLowerCase()
 
 const ENTITES_NOMMEES: Record<string, string> = {
   amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ',
