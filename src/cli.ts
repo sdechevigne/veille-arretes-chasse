@@ -6,14 +6,15 @@ import { lireEnv, lireManta, type Env } from './env.ts'
 import { creerTelechargeur } from './http.ts'
 import { creerArchiveR2 } from './r2.ts'
 import { creerDepotSupabase, toutesLesPages, type DocumentEnBase } from './db.ts'
-import { collecter, choisirAcces } from './collecte.ts'
+import { alertesCollecte, collecter, choisirAcces } from './collecte.ts'
 import { lireMecaniquement } from './lecture.ts'
 import { produireImagesPages } from './images-pages.ts'
 import { lireAvecClaude, preparerDossier, estLisible, TOKENS_MAX } from './lecture-claude.ts'
 import { creerLecteurOpencode } from './lecteur-opencode.ts'
 import { chargerConsigne } from './consigne.ts'
 import { corpsNotificationLecture, notifierManta } from './manta.ts'
-import { syntheseBilan, texteBilan } from './bilan.ts'
+import { JOURS_RETARD_LECTURE, syntheseBilan, texteBilan } from './bilan.ts'
+import { saisonDeCampagne } from './saison.ts'
 import { outilsPoppler } from './pdf.ts'
 import { deriverSources, sqlAmorcage, type ArreteUrl } from './amorcage.ts'
 import { createClient } from '@supabase/supabase-js'
@@ -52,7 +53,7 @@ const limiteOpt = (defaut: number) => {
 const log = (l: string) => console.log(l)
 /** Journal sur stderr : commandes dont stdout ne porte que le JSON final (lu par le workflow). */
 const logErr = (l: string) => console.error(l)
-const USAGE = 'usage: veille <collecter|lire|images-pages|lire-claude|dossier|notifier|sante|bilan|amorcer> [--departements 24,50] [--sans-proxy] [--sortie-france] [--limite N] [--budget-min N] [--budget-tokens N] [--fichier f.json] [--id uuid] [--notifier] [--etat etat/dernier-bilan.json]'
+const USAGE = 'usage: veille <collecter|lire|images-pages|lire-claude|dossier|notifier|bilan|amorcer> [--departements 24,50] [--sans-proxy] [--sortie-france] [--limite N] [--budget-min N] [--budget-tokens N] [--fichier f.json] [--saison 2026-2027] [--id uuid] [--notifier] [--etat etat/dernier-bilan.json]'
 const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const clientSupabase = (env: Env) => createClient(env.supabaseUrl, env.serviceRoleKey, { auth: { persistSession: false } }) as any
@@ -63,28 +64,36 @@ async function nomsDepartements(sb: any): Promise<Record<string, string>> {
 }
 const fichierTemp = async (octets: Buffer) => { const dir = mkdtempSync(join(tmpdir(), 'veille-pdf-')); const chemin = join(dir, 'doc.pdf'); writeFileSync(chemin, octets); return { chemin, liberer: () => rmSync(dir, { recursive: true, force: true }) } }
 
-const SAISON_AMORCAGE = '2026-2027'
-
-/** Amorçage : arrêtés généraux de la saison (fichier JSON ou base), SQL d'insertion imprimé sur la sortie standard. */
+/** Amorçage des sources : adresses des arrêtés généraux d'une saison (fichier JSON, ou base : `--saison`, à défaut la dernière saison publiée) ;
+ *  SQL d'insertion imprimé sur la sortie standard, à relire avant de l'appliquer. */
 async function amorcer() {
   const fichier = opt('fichier')
   let arretes: ArreteUrl[]
   if (fichier) {
     arretes = JSON.parse(readFileSync(fichier, 'utf8'))
   } else {
-    const env = lireEnv()
-    const sb = createClient(env.supabaseUrl, env.serviceRoleKey, { auth: { persistSession: false } }) as any
-    const { data, error } = await sb.from('arretes').select('departement, url_source').eq('saison', SAISON_AMORCAGE).eq('type_arrete', 'prefectoral_general').order('departement')
+    const sb = clientSupabase(lireEnv())
+    let saison = opt('saison')
+    if (!saison) {
+      const { data, error } = await sb.from('arretes').select('saison').eq('type_arrete', 'prefectoral_general').order('saison', { ascending: false }).limit(1)
+      if (error) throw new Error(error.message)
+      saison = data?.[0]?.saison
+      if (!saison) throw new Error('amorcer : aucun arrêté en base, préciser --fichier')
+    }
+    console.error(`amorçage depuis les arrêtés de la saison ${saison}`)
+    const { data, error } = await sb.from('arretes').select('departement, url_source').eq('saison', saison).eq('type_arrete', 'prefectoral_general').order('departement')
     if (error) throw new Error(error.message)
     arretes = data ?? []
   }
   process.stdout.write(sqlAmorcage(deriverSources(arretes)))
 }
 
-/** Notification de fin de lecture Claude, depuis le JSON de `lire-claude` (illisible → notification courte) ; seul le webhook Manta est requis. */
+/** Notification de fin de lecture Claude, depuis le JSON de `lire-claude` (illisible → notification courte ; passage où rien ne
+ *  s'est passé → silence) ; seul le webhook Manta est requis. */
 async function notifier() {
   const fichier = opt('fichier'); if (!fichier) { console.error('--fichier attendu (sortie JSON de lire-claude)'); process.exit(2) }
   const corps = corpsNotificationLecture(readFileSync(fichier, 'utf8'))
+  if (!corps) { console.error('passage sans événement : aucune notification'); return }
   const manta = lireManta()
   if (!manta) { console.error('webhook Manta non configuré : notification ignorée'); return }
   await notifierManta(manta, corps)
@@ -136,17 +145,38 @@ async function dossier(env: Env) {
   console.log(`${entete.join('\n')}\n---\n${d.texte}`)
 }
 
-/** Bilan hebdomadaire (comptes seulement ; propositions annulées exclues) : stdout, fichier d'état commité (`--etat`), notification Manta (`--notifier`). */
+/** Bilan (comptes seulement ; propositions annulées exclues) : stdout, fichier d'état commité (`--etat`), notification Manta (`--notifier`). */
 async function bilan(env: Env) {
   const sb = clientSupabase(env)
-  const depuis = new Date(Date.now() - 7 * 86400e3).toISOString()
-  const { count: sourcesEnPanne, error: errSources } = await sb.from('arretes_sources').select('id', { count: 'exact', head: true }).gte('echecs_consecutifs', 3)
-  if (errSources) throw new Error('bilan : ' + errSources.message)
+  const maintenant = new Date(); const saison = saisonDeCampagne(maintenant)
+  const ilYA = (jours: number) => new Date(maintenant.getTime() - jours * 86400e3).toISOString()
+  /** Nombre de lignes d'une requête (`head` : aucune ligne rapatriée). */
+  const nombre = async (ctx: string, q: PromiseLike<{ count: number | null; error: { message: string } | null }>): Promise<number> => {
+    const { count, error } = await q; if (error) throw new Error(`bilan/${ctx} : ${error.message}`); return count ?? 0
+  }
+  const documentsEn = (statuts: string[]) => sb.from('arretes_documents').select('id', { count: 'exact', head: true }).in('statut_traitement', statuts)
+  const AUTOMATIQUES = ['a_extraire', 'a_lire']
+  const sources = await toutesLesPages<{ departement: string; url: string; echecs_consecutifs: number; dernier_succes_at: string | null }>('bilan/sources', (de, a) =>
+    sb.from('arretes_sources').select('departement, url, echecs_consecutifs, dernier_succes_at').eq('actif', true).order('id').range(de, a))
   const documents = await toutesLesPages<{ statut_traitement: string; type_detecte: string | null }>('bilan/documents', (de, a) =>
-    sb.from('arretes_documents').select('statut_traitement, type_detecte').gte('decouvert_le', depuis).order('id').range(de, a))
+    sb.from('arretes_documents').select('statut_traitement, type_detecte').gte('decouvert_le', ilYA(7)).order('id').range(de, a))
   const propositions = await toutesLesPages<{ decision: string; usage: Record<string, number> | null }>('bilan/propositions', (de, a) =>
-    sb.from('arretes_propositions').select('decision, usage:lecture->usage').is('annulee_le', null).gte('created_at', depuis).order('id').range(de, a))
-  const synthese = syntheseBilan({ maintenant: new Date(), sourcesEnPanne: sourcesEnPanne ?? 0, documents, propositions: propositions.map(p => ({ decision: p.decision, lecture: { usage: p.usage ?? undefined } })) })
+    sb.from('arretes_propositions').select('decision, usage:lecture->usage').is('annulee_le', null).gte('created_at', ilYA(7)).order('id').range(de, a))
+  const arretes = await toutesLesPages<{ statut: string }>('bilan/arretes', (de, a) =>
+    sb.from('arretes').select('statut').eq('saison', saison).eq('type_arrete', 'prefectoral_general').order('id').range(de, a))
+  const synthese = syntheseBilan({
+    maintenant, saison, sources, documents,
+    propositions: propositions.map(p => ({ decision: p.decision, lecture: { usage: p.usage ?? undefined } })),
+    stock: {
+      aLire: await nombre('à lire', documentsEn(AUTOMATIQUES)),
+      enRetard: await nombre('en retard', documentsEn(AUTOMATIQUES).lt('decouvert_le', ilYA(JOURS_RETARD_LECTURE))),
+      enAttente: await nombre('en attente', documentsEn(['en_attente'])),
+      enErreur: await nombre('en erreur', documentsEn(['erreur'])),
+      // Proposition ni écrite ni tranchée par un humain : en mode observation, toutes celles du robot.
+      propositionsATrancher: await nombre('à trancher', sb.from('arretes_propositions').select('id', { count: 'exact', head: true }).is('annulee_le', null).eq('ecrit', false).eq('decide_par', 'robot')),
+    },
+    couverture: { departements: new Set(sources.map(s => s.departement)).size, signes: arretes.filter(a => a.statut === 'signe').length, projets: arretes.filter(a => a.statut !== 'signe').length },
+  })
   const json = JSON.stringify(synthese, null, 2)
   const etat = opt('etat')
   if (etat) { mkdirSync(dirname(etat), { recursive: true }); writeFileSync(etat, json + '\n') }
@@ -160,7 +190,7 @@ async function bilan(env: Env) {
 async function main() {
   if (commande === 'amorcer') return amorcer()
   if (commande === 'notifier') return notifier()
-  if (!['collecter', 'lire', 'images-pages', 'lire-claude', 'dossier', 'sante', 'bilan'].includes(commande)) { console.error(USAGE); process.exit(2) }
+  if (!['collecter', 'lire', 'images-pages', 'lire-claude', 'dossier', 'bilan'].includes(commande)) { console.error(USAGE); process.exit(2) }
   const env = lireEnv()
   if (commande === 'lire-claude') return lireClaude(env)
   if (commande === 'dossier') return dossier(env)
@@ -174,9 +204,11 @@ async function main() {
     const departements = departementsOpt()
     const echeance = echeanceBudget()
     const stats = await collecter({ depot, archive, http, log }, { departements, echeance, exclureHotes: acces.ecarterGouv ? h => h.endsWith('.gouv.fr') : undefined })
-    if (acces.ecarterGouv) console.error(`${stats.sourcesEcartees} sources .gouv.fr écartées (pas de proxy)`)
     if (departements?.length && stats.sourcesVisitees === 0) console.error(`Avertissement : aucune source active ne correspond aux départements demandés (${departements.join(', ')})`)
-    console.log(JSON.stringify(stats, null, 2)); return
+    // `alertes` : ce qui rend ce passage incomplet. Le workflow s'en sert pour finir en échec (visible) au lieu d'un vert trompeur.
+    const alertes = alertesCollecte(stats, { gouvEcarteesParChoix: flag('sans-proxy') })
+    for (const a of alertes) console.error(`ALERTE : ${a}`)
+    console.log(JSON.stringify({ ...stats, alertes }, null, 2)); return
   }
   if (commande === 'lire') {
     const depot = creerDepotSupabase(env.supabaseUrl, env.serviceRoleKey)
@@ -193,14 +225,5 @@ async function main() {
       { limite: limiteOpt(200), echeance: echeanceBudget() })
     console.log(JSON.stringify(stats, null, 2)); return
   }
-  // sante : sources à 3 échecs ou plus et documents découverts sur les 7 derniers jours (plafonnés à 1000 lignes chacun)
-  const sb = clientSupabase(env)
-  const { data: sources, error: errSources } = await sb.from('arretes_sources').select('departement, type_source, url, dernier_statut, echecs_consecutifs').gte('echecs_consecutifs', 3).limit(1000)
-  if (errSources) throw new Error('sante : ' + errSources.message)
-  const { data: docs, error: errDocs } = await sb.from('arretes_documents').select('statut_traitement, type_detecte').gte('decouvert_le', new Date(Date.now() - 7 * 86400e3).toISOString()).limit(1000)
-  if (errDocs) throw new Error('sante : ' + errDocs.message)
-  const parStatut: Record<string, number> = {}; const parType: Record<string, number> = {}
-  for (const d of docs ?? []) { parStatut[d.statut_traitement] = (parStatut[d.statut_traitement] ?? 0) + 1; const type = d.type_detecte ?? 'non_detecte'; parType[type] = (parType[type] ?? 0) + 1 }
-  console.log(JSON.stringify({ sourcesEnPanne: sources ?? [], documents7j: { parStatut, parType } }, null, 2))
 }
 main().catch(e => { console.error(e.message); process.exit(1) })

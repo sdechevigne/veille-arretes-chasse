@@ -2,18 +2,20 @@ name: Veille arrêtés de chasse
 
 # Collecte et lecture mécanique + images des pages scannées, ici ; la lecture Claude tourne la nuit sur la machine Manta
 # (scripts/lecture-nocturne.sh, opencode local), pas sur GitHub.
-# Rythme : quotidien d'avril à août, hebdomadaire (lundi) le reste de l'année — décidé dans le job.
-# Les sites .gouv.fr n'acceptent que des adresses françaises : le job ouvre une connexion hide.me (serveur gratuit free-fr) avant la collecte
-# et la referme juste après elle : lecture mécanique, images et santé (R2 et Supabase seulement) tournent hors VPN
-# (recette : meschasses/docs/superpowers/specs/2026-10-14-veille-arretes-chasse-acces-prefectures.md §2).
-# Une étape hide.me en échec ne coupe pas le job : la collecte tourne alors sans --sortie-france (sources .gouv.fr écartées).
-# Le cron est suspendu tant que le secret HIDEME_USER est absent ; le lancement manuel reste possible (option sans_proxy :
-# pas de connexion hide.me, sources .gouv.fr écartées). VEILLE_PROXY_URL reste lu en secours (lancement manuel sans hide.me).
+# Rythme : quotidien de mars à septembre (projets en consultation, signatures, premiers modificatifs), hebdomadaire (lundi)
+# le reste de l'année — décidé dans le job.
+# ACCÈS FRANÇAIS. Les sites .gouv.fr n'acceptent que des adresses françaises. Deux moyens, dans cet ordre :
+#   1. secret VEILLE_PROXY_URL (proxy français) : s'il est posé, il est utilisé seul, sans hide.me ;
+#   2. sinon, connexion hide.me (secrets HIDEME_USER / HIDEME_PASSWORD) ouverte avant la collecte et refermée juste après.
+# Sans accès français vérifié, la collecte ne visite que les fédérations ET LE JOB FINIT EN ÉCHEC, avec une notification :
+# un passage qui n'a pas vu les préfectures ne doit jamais ressembler à un passage réussi.
+# (sans aucun des deux secrets : même chose).
+# Le lancement manuel avec l'option sans_proxy (fédérations seulement, par choix) reste vert.
 # Le lundi (planifié), le job « bilan » commite etat/dernier-bilan.json : un commit réel par semaine garde le cron actif
 # (GitHub suspend le planning d'un dépôt public après 60 jours sans commit).
 on:
   schedule:
-    - cron: '20 5 * * *'   # 05:20 UTC chaque jour ; le job sort tout de suite hors campagne sauf le lundi
+    - cron: '20 5 * * *'   # 05:20 UTC chaque jour ; hors campagne, le job sort tout de suite sauf le lundi
   workflow_dispatch:
     inputs:
       departements:
@@ -49,20 +51,19 @@ jobs:
           EVENEMENT: ${{ github.event_name }}
           DEPARTEMENTS: ${{ github.event.inputs.departements }}
           HIDEME_USER: ${{ secrets.HIDEME_USER }}
+          VEILLE_PROXY_URL: ${{ secrets.VEILLE_PROXY_URL }}
         run: |
-          mois=$(date -u +%m); jour=$(date -u +%u)
+          mois=$(date -u +%-m); jour=$(date -u +%u)
           # Codes de départements : validés une seule fois ici, relus par « Collecte » (sortie `departements`).
           if [ -n "$DEPARTEMENTS" ]; then
             [[ "$DEPARTEMENTS" =~ ^[0-9A-Ba-b]{2}(,[0-9A-Ba-b]{2})*$ ]] || { echo "departements invalides : $DEPARTEMENTS" >&2; exit 2; }
           fi
           echo "departements=$DEPARTEMENTS" >> "$GITHUB_OUTPUT"
-          # `secrets` n'est pas utilisable dans `if:` : la présence du compte hide.me passe par une sortie d'étape.
-          if [ -n "$HIDEME_USER" ]; then echo "france=true" >> "$GITHUB_OUTPUT"; else echo "france=false" >> "$GITHUB_OUTPUT"; fi
+          # `secrets` n'est pas utilisable dans `if:` : le moyen d'accès français passe par une sortie d'étape.
+          if [ -n "$VEILLE_PROXY_URL" ]; then acces=proxy; elif [ -n "$HIDEME_USER" ]; then acces=hideme; else acces=aucun; fi
+          echo "acces=$acces" >> "$GITHUB_OUTPUT"
           if [ "$jour" = "1" ]; then echo "lundi=true" >> "$GITHUB_OUTPUT"; else echo "lundi=false" >> "$GITHUB_OUTPUT"; fi
-          if [ "$EVENEMENT" = "schedule" ] && [ -z "$HIDEME_USER" ]; then
-            echo "go=false" >> "$GITHUB_OUTPUT"
-            echo "compte hide.me absent : collecte planifiée suspendue (les sources .gouv.fr seraient toutes en échec)"
-          elif [ "$EVENEMENT" = "workflow_dispatch" ] || { [ "$mois" -ge 4 ] && [ "$mois" -le 8 ]; } || [ "$jour" = "1" ]; then
+          if [ "$EVENEMENT" = "workflow_dispatch" ] || { [ "$mois" -ge 3 ] && [ "$mois" -le 9 ]; } || [ "$jour" = "1" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"
           else
             echo "go=false" >> "$GITHUB_OUTPUT"
@@ -83,7 +84,7 @@ jobs:
         run: npm ci
       - name: Client hide.me
         id: client
-        if: steps.rythme.outputs.go == 'true' && steps.rythme.outputs.france == 'true' && github.event.inputs.sans_proxy != 'true'
+        if: steps.rythme.outputs.go == 'true' && steps.rythme.outputs.acces == 'hideme' && github.event.inputs.sans_proxy != 'true'
         continue-on-error: true
         run: |
           curl -sSL -o h.tgz https://github.com/eventure/hide.client.linux/releases/download/v0.9.14/hide.me-linux-amd64-0.9.14.tar.gz
@@ -110,7 +111,8 @@ jobs:
       - name: Connexion France
         id: vpn
         if: steps.jeton.outcome == 'success'
-        # Échec (pas de sortie FR) : le job continue, `sortie` reste vide et la collecte écarte les sources .gouv.fr.
+        # Échec (pas de sortie FR) : le job continue pour visiter les fédérations, `sortie` reste vide, la collecte écarte les
+        # sources .gouv.fr et le signale dans ses alertes : l'étape « Passage complet ? » met alors le job en échec.
         continue-on-error: true
         working-directory: hide
         run: |
@@ -164,10 +166,11 @@ jobs:
           [ "$SANS_PROXY" = "true" ] && args+=(--sans-proxy)
           # Posé seulement si « Connexion France » a vérifié une sortie FR : les sources .gouv.fr ne sont alors plus écartées.
           [ "$SORTIE_FRANCE" = "true" ] && args+=(--sortie-france)
-          npm run veille -- collecter --budget-min 45 "${args[@]}" | tee collecte.json
+          # `-s` : sans l'en-tête de npm, stdout ne porte que le JSON.
+          npm run -s veille -- collecter --budget-min 45 "${args[@]}" | tee collecte.json
       # Juste après la collecte, seule étape qui a besoin d'une sortie française ; toujours exécutée (collecte en échec comprise).
       - name: Déconnexion
-        if: always() && steps.rythme.outputs.go == 'true' && steps.rythme.outputs.france == 'true' && github.event.inputs.sans_proxy != 'true'
+        if: always() && steps.rythme.outputs.go == 'true' && steps.rythme.outputs.acces == 'hideme' && github.event.inputs.sans_proxy != 'true'
         run: |
           sudo pkill -INT -f 'hide.me .*connect' || true
           # L'arrêt est asynchrone : on attend la fin du client (15 s au plus) pour que les étapes suivantes partent sans le VPN.
@@ -187,18 +190,7 @@ jobs:
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_VEILLE_BUCKET: ${{ secrets.R2_VEILLE_BUCKET }}
           VEILLE_PROXY_URL: ${{ secrets.VEILLE_PROXY_URL }}
-        run: npm run veille -- lire --limite 100 --budget-min 60 | tee lecture.json
-      - name: Santé des sources
-        if: steps.rythme.outputs.go == 'true'
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_VEILLE_BUCKET: ${{ secrets.R2_VEILLE_BUCKET }}
-          VEILLE_PROXY_URL: ${{ secrets.VEILLE_PROXY_URL }}
-        run: npm run veille -- sante | tee sante.json
+        run: npm run -s veille -- lire --limite 100 --budget-min 60 | tee lecture.json
       - uses: actions/upload-artifact@v4
         if: always() && steps.rythme.outputs.go == 'true'
         with:
@@ -206,8 +198,20 @@ jobs:
           path: |
             collecte.json
             lecture.json
-            sante.json
           retention-days: 30
+      # Dernière étape : un passage incomplet (préfectures non visitées, majorité de sources en échec, budget épuisé) finit en
+      # échec et prévient, après que la lecture mécanique a traité ce qui a été collecté.
+      - name: Passage complet ?
+        if: always() && steps.rythme.outputs.go == 'true'
+        env:
+          MANTA_WEBHOOK_URL: ${{ secrets.MANTA_WEBHOOK_URL }}
+          MANTA_WEBHOOK_SECRET: ${{ secrets.MANTA_WEBHOOK_SECRET }}
+        run: |
+          alertes=$(jq -r '.alertes | join(" ; ")' collecte.json 2>/dev/null) || alertes="collecte sans résultat lisible (voir le journal du job)"
+          [ -z "$alertes" ] && { echo "passage complet"; exit 0; }
+          echo "::error::Collecte incomplète : $alertes"
+          node scripts/notifier-echec.mjs "Veille arrêtés : collecte incomplète : $alertes"
+          exit 1
 
   # Images des pages scannées des documents a_lire : TOUS les jours, indépendamment du rythme de collecte (R2 et Supabase
   # seulement, hors VPN). Un rattrapage coupé par son budget reprend donc le lendemain, et non au lundi suivant : la lecture
@@ -252,8 +256,7 @@ jobs:
   # Bilan du lundi (planifié) : notification et fichier d'état commité. Seul job autorisé à écrire dans le dépôt.
   bilan:
     needs: veille
-    # Ne lit que Supabase : indépendant de `go` (le cron reste « suspendu » côté collecte tant que le compte hide.me est absent,
-    # mais le commit hebdomadaire doit quand même partir pour garder le planning actif).
+    # Ne lit que Supabase : part même si la collecte a échoué (c'est lui qui dit ce qui cloche, et son commit garde le planning actif).
     if: always() && github.event_name == 'schedule' && needs.veille.outputs.lundi == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15

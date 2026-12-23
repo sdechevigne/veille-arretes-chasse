@@ -18,7 +18,8 @@ export interface Depot {
   sourcesActives(): Promise<Source[]>
   majSanteSource(id: string, ok: boolean, statut: string): Promise<void>
   shaConnus(shas: string[]): Promise<Set<string>>
-  urlsVuesDepuis(jours: number): Promise<Set<string>>
+  /** Adresses de tous les documents déjà archivés. */
+  urlsConnues(): Promise<Set<string>>
   creerDocument(d: DocumentDecouvert): Promise<string>
   documentsParStatut(statut: StatutTraitement, limite: number): Promise<DocumentEnBase[]>
   /** `saison` : posée seulement quand l'en-tête de l'acte contredit la saison donnée à la découverte. */
@@ -102,9 +103,8 @@ export function creerDepotSupabase(url: string, serviceRoleKey: string): Depot {
       }
       return connus
     },
-    async urlsVuesDepuis(jours) {
-      const depuis = new Date(Date.now() - jours * 86400e3).toISOString()
-      const lignes = await toutesLesPages<{ url: string }>('urlsVuesDepuis', (de, a) => sb.from('arretes_documents').select('url').gte('decouvert_le', depuis).order('id').range(de, a))
+    async urlsConnues() {
+      const lignes = await toutesLesPages<{ url: string }>('urlsConnues', (de, a) => sb.from('arretes_documents').select('url').order('id').range(de, a))
       return new Set(lignes.map(r => r.url))
     },
     async creerDocument(d) {
@@ -155,7 +155,7 @@ export function creerDepotMemoire(): Depot & { etat: EtatMemoire } {
     async sourcesActives() { return etat.sources.filter(s => s.actif) },
     async majSanteSource(id, ok, statut) { if (!STATUT_SANTE.test(statut)) throw new Error(`dernier_statut invalide : ${statut}`); const s = etat.sources.find(s => s.id === id)!; (s as any).dernier_statut = statut; if (ok) { s.echecs_consecutifs = 0; s.verifiee_le = new Date().toISOString() } else s.echecs_consecutifs += 1 },
     async shaConnus(shas) { return new Set(etat.documents.filter(d => shas.includes(d.sha256)).map(d => d.sha256)) },
-    async urlsVuesDepuis(jours) { const depuis = Date.now() - jours * 86400e3; return new Set(etat.documents.filter(d => Date.parse(d.decouvert_le) >= depuis).map(d => d.url)) },
+    async urlsConnues() { return new Set(etat.documents.map(d => d.url)) },
     async creerDocument(d) { if (etat.documents.some(x => x.sha256 === d.sha256)) throw new DoublonShaError(d.sha256); const id = `doc-${++seq}`; etat.documents.push({ ...d, id, statut_traitement: 'a_extraire', decouvert_le: new Date().toISOString(), type_detecte: null, qualite_texte: null, texte_r2_key: null, erreur: null }); return id },
     async documentsParStatut(statut, limite) { return etat.documents.filter(d => d.statut_traitement === statut).slice(0, limite) },
     async majLecture(id, l) { const d = etat.documents.find(d => d.id === id)!; Object.assign(d, { type_detecte: l.type_detecte, numero_acte: l.numero_acte, date_acte: l.date_acte, objet: l.objet, qualite_texte: l.qualite_texte, pages_retenues: l.pages_retenues, texte_r2_key: l.texte_r2_key, statut_traitement: l.statut, erreur: l.motif_ignore?.slice(0, ERREUR_MAX) ?? null, ...(l.saison ? { saison: l.saison } : {}) }) },

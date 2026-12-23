@@ -1,15 +1,17 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { deriverSources, sqlAmorcage, DOMAINES_PREFECTURES, type ArreteUrl } from './amorcage.ts'
+import { deriverSources, estFichierDirect, sqlAmorcage, DOMAINES_PREFECTURES, type ArreteUrl } from './amorcage.ts'
 
 describe('deriverSources', () => {
-  it('fédération : url_source gardée, vérifiée ; RAA ajouté non vérifié', () => {
+  it('fédération : page gardée et vérifiée ; PDF direct gardé mais non vérifié et noté « à remplacer » ; RAA ajouté', () => {
     const s = deriverSources([{ departement: '24', url_source: 'https://www.chasseurs24.com/wp-content/uploads/2026/06/AP.pdf' }])
-    expect(s).toEqual(expect.arrayContaining([
-      { departement: '24', type_source: 'federation', url: 'https://www.chasseurs24.com/wp-content/uploads/2026/06/AP.pdf', verifiee: true },
+    expect(s).toEqual([
+      { departement: '24', type_source: 'federation', url: 'https://www.chasseurs24.com/wp-content/uploads/2026/06/AP.pdf', verifiee: false, note: expect.stringContaining('à remplacer par la page de la fédération') },
       { departement: '24', type_source: 'prefecture_raa', url: 'https://www.dordogne.gouv.fr/Publications/Recueil-des-actes-administratifs', verifiee: false },
-    ]))
-    expect(s).toHaveLength(2)
+    ])
+    const page = deriverSources([{ departement: '24', url_source: 'https://www.chasseurs24.com/reglementation/' }])
+    expect(page[0]).toEqual({ departement: '24', type_source: 'federation', url: 'https://www.chasseurs24.com/reglementation/', verifiee: true })
+    expect(estFichierDirect('https://x.fr/a/AP.PDF?v=2')).toBe(true); expect(estFichierDirect('https://x.fr/arretes/')).toBe(false); expect(estFichierDirect('pas une url')).toBe(false)
   })
   it('préfecture : page chasse parente si page HTML, sinon seulement RAA', () => {
     const s = deriverSources([{ departement: '62', url_source: 'https://www.pas-de-calais.gouv.fr/Publications/Consultation-du-public/Chasse-et-Faune-sauvage/Informations-post-consultation/Arrete-2026' }])
@@ -45,7 +47,7 @@ describe('deriverSources', () => {
     expect(n('prefecture_raa')).toBe(95)
     expect(n('federation')).toBe(44)
     expect(n('prefecture_chasse') + n('prefecture_consultation')).toBe(4) // 31, 62, 92, 93
-    expect(s.filter(x => x.verifiee).every(x => x.type_source === 'federation')).toBe(true)
+    expect(s.filter(x => x.verifiee).every(x => x.type_source === 'federation' && !estFichierDirect(x.url))).toBe(true)
     // Seuls 92 et 93 pointent vers un site de l'État autre que la préfecture.
     const tiers = arretes.filter(a => new URL(a.url_source!).hostname.endsWith('.gouv.fr') && new URL(a.url_source!).hostname !== DOMAINES_PREFECTURES[a.departement])
     expect(tiers.map(a => a.departement)).toEqual(['92', '93'])
@@ -60,8 +62,8 @@ describe('sqlAmorcage', () => {
     ])
     expect(sql).toBe(
       "INSERT INTO public.arretes_sources (departement, type_source, url, verifiee_le, notes) VALUES\n" +
-      "  ('21', 'federation', 'https://fdc21.fr/l''arrete.pdf', now(), 'amorçage 2026-10 depuis arretes.url_source'),\n" +
-      "  ('24', 'prefecture_raa', 'https://www.dordogne.gouv.fr/Publications/Recueil-des-actes-administratifs', NULL, 'amorçage 2026-10 heuristique domaine')\n" +
+      "  ('21', 'federation', 'https://fdc21.fr/l''arrete.pdf', now(), 'amorçage depuis arretes.url_source'),\n" +
+      "  ('24', 'prefecture_raa', 'https://www.dordogne.gouv.fr/Publications/Recueil-des-actes-administratifs', NULL, 'amorçage heuristique domaine')\n" +
       "ON CONFLICT (departement, type_source, url) DO NOTHING;\n")
   })
   it('note propre à la source (site tiers) prioritaire sur la note par défaut', () => {

@@ -8,11 +8,11 @@ describe('creerDepotMemoire (contrat Depot)', () => {
     await d.majSanteSource('s1', false, 'http_404'); expect(d.etat.sources[0].echecs_consecutifs).toBe(3)
     await d.majSanteSource('s1', true, 'ok'); expect(d.etat.sources[0].echecs_consecutifs).toBe(0); expect(d.etat.sources[0].verifiee_le).not.toBeNull()
   })
-  it('shaConnus et urlsVuesDepuis reflètent les documents créés', async () => {
+  it('shaConnus et urlsConnues reflètent les documents créés', async () => {
     const d = creerDepotMemoire()
     await d.creerDocument({ departement: '50', saison: '2026-2027', source_id: 's1', url: 'https://x/a.pdf', titre: 'A', sha256: 'a'.repeat(64), r2_key: 'k', taille_octets: 10 })
     expect(await d.shaConnus(['a'.repeat(64), 'b'.repeat(64)])).toEqual(new Set(['a'.repeat(64)]))
-    expect(await d.urlsVuesDepuis(30)).toEqual(new Set(['https://x/a.pdf']))
+    expect(await d.urlsConnues()).toEqual(new Set(['https://x/a.pdf']))
     expect((await d.documentsParStatut('a_extraire', 10)).length).toBe(1)
   })
   it('doublon sha256 : DoublonShaError typée', async () => {

@@ -55,14 +55,19 @@ export function extraireLiens(html: string, urlPage: string): Liens {
   return { pdfs, sousPages, pagination }
 }
 
+/** Mois (année, mois 0-11) à couvrir : du mois de `depuis` au mois courant, au moins le mois précédent, douze mois au plus. */
+export function moisACouvrir(now: Date, depuis?: Date | null): { mois: number; annee: number }[] {
+  const rang = (d: Date) => d.getUTCFullYear() * 12 + d.getUTCMonth()
+  const fin = rang(now); const debut = Math.max(fin - 11, Math.min(fin - 1, depuis ? rang(depuis) : fin - 1))
+  return Array.from({ length: fin - debut + 1 }, (_, i) => ({ mois: (debut + i) % 12, annee: Math.floor((debut + i) / 12) }))
+}
+
 // Sous-pages à suivre (texte de la carte et dernier segment d'URL, accents ignorés ; le chemin parent ne compte pas) :
-// - une carte qui nomme un mois est retenue seulement pour le mois courant ou précédent (et, si elle cite une année, la bonne) ;
-// - une carte sans mois est retenue si elle cite l'année courante (ou celle du mois précédent en janvier).
-export function pagesRaaAVisiter(liens: Liens, now: Date): string[] {
-  const annee = now.getUTCFullYear(); const mois = now.getUTCMonth()
-  const precedent = (mois + 11) % 12
-  const anneePrecedent = mois === 0 ? annee - 1 : annee
-  const cibles = [{ mois: precedent, annee: anneePrecedent }, { mois, annee }]
+// - une carte qui nomme un mois est retenue pour les mois à couvrir (et, si elle cite une année, la bonne) ;
+// - une carte sans mois est retenue si elle cite l'année d'un mois à couvrir.
+// `depuis` = dernière visite réussie de la source : après une interruption de la collecte, les mois manqués sont rattrapés.
+export function pagesRaaAVisiter(liens: Liens, now: Date, depuis?: Date | null): string[] {
+  const cibles = moisACouvrir(now, depuis)
   const out: string[] = []
   for (const s of liens.sousPages) {
     const cle = sansAccents(`${s.texte} ${decoderSansErreur(dernierSegment(s.url))}`)
@@ -70,7 +75,7 @@ export function pagesRaaAVisiter(liens: Liens, now: Date): string[] {
     const moisNomme = MOIS.findIndex(m => new RegExp(`(^|[^a-z])${m}([^a-z]|$)`).test(cle))
     const retenu = moisNomme >= 0
       ? cibles.some(c => c.mois === moisNomme && (annees.length === 0 || annees.includes(c.annee)))
-      : annees.some(a => a === annee || a === anneePrecedent)
+      : annees.some(a => cibles.some(c => c.annee === a))
     if (retenu && !out.includes(s.url)) out.push(s.url)
   }
   return out

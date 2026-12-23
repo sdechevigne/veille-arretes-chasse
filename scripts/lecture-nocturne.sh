@@ -129,10 +129,10 @@ cd "$ROBOT"
 rc=0
 npm run -s veille -- lire-claude --limite "${VEILLE_LIMITE:-40}" ${VEILLE_DEPARTEMENTS:+--departements "$VEILLE_DEPARTEMENTS"} --budget-min 150 --budget-tokens 2000000 > "$SORTIE" || rc=$?
 if [ "$rc" -eq 0 ]; then
-  # Notification de fin de lecture ; un fichier illisible donne « résultat illisible » (jamais le silence).
+  # Notification de fin de lecture : la commande se tait quand rien ne s'est passé ; un fichier illisible donne
+  # « résultat illisible » (jamais le silence).
   NOTIFIE=1
-  a_notifier=$(node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(s.enAttente>0||s.sansLecture>0||s.erreurs>0||s.attenteImages>0||s.arretQuota||s.arretBudget?"oui":"non")' "$SORTIE" 2>/dev/null || echo oui)
-  if [ "$a_notifier" = oui ]; then npm run -s veille -- notifier --fichier "$SORTIE" || true; fi
+  npm run -s veille -- notifier --fichier "$SORTIE" || true
 else
   # lire-claude a planté : le passage est notifié en échec par fin(), le code d'échec est conservé pour systemd.
   echo "lire-claude a échoué (code $rc)" >&2

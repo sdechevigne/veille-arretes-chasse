@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { extraireLiens, pagesRaaAVisiter, titreDocument, decoderEntites } from './liens.ts'
+import { extraireLiens, moisACouvrir, pagesRaaAVisiter, titreDocument, decoderEntites } from './liens.ts'
 
 const fx = (f: string) => readFileSync(new URL(`./__fixtures__/${f}`, import.meta.url), 'utf8')
 const MANCHE = 'https://www.manche.gouv.fr/Publications/Recueil-des-actes-administratifs'
@@ -54,6 +54,18 @@ describe('pagesRaaAVisiter', () => {
     const l = extraireLiens(fx('var-raa-racine.html'), VAR)
     const annee = pagesRaaAVisiter(l, new Date('2026-09-14'))
     expect(annee).toEqual([`${VAR}/Recueil-des-actes-administratifs-2026`])
+  })
+})
+
+describe('moisACouvrir', () => {
+  const cles = (now: string, depuis?: string) => moisACouvrir(new Date(now), depuis ? new Date(depuis) : undefined).map(c => `${c.annee}-${c.mois + 1}`)
+  it('sans visite précédente ou visite récente : mois précédent et mois courant', () => {
+    expect(cles('2027-05-20')).toEqual(['2027-4', '2027-5']); expect(cles('2027-05-20', '2027-05-19')).toEqual(['2027-4', '2027-5'])
+    expect(cles('2027-01-15')).toEqual(['2026-12', '2027-1'])
+  })
+  it('après une interruption : tous les mois depuis la dernière visite réussie, douze au plus', () => {
+    expect(cles('2027-01-20', '2026-10-14')).toEqual(['2026-10', '2026-11', '2026-12', '2027-1'])
+    expect(cles('2027-06-01', '2024-01-01')).toHaveLength(12)
   })
 })
 

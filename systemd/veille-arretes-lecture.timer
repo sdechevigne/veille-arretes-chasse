@@ -3,7 +3,8 @@ Description=Veille arrêtés — lecture Claude chaque nuit à 02:30 (Paris)
 
 [Timer]
 OnCalendar=*-*-* 02:30:00 Europe/Paris
-Persistent=false
+# Machine éteinte ou en veille à 02:30 : le passage manqué part au réveil.
+Persistent=true
 
 [Install]
 WantedBy=timers.target

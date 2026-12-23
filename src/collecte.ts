@@ -35,11 +35,37 @@ const statutEchec = (t: Telechargement) => t.statut !== 0 && !t.erreur ? `http_$
 const hoteDe = (url: string) => { try { return new URL(url).hostname } catch { return '' } }
 const melanger = <T>(a: T[]) => a.map(x => [Math.random(), x] as const).sort((p, q) => p[0] - q[0]).map(p => p[1])
 
+/**
+ * Ce qui rend un passage de collecte incomplet, en phrases pour la notification. Vide = passage complet.
+ * `gouvEcarteesParChoix` : les sources .gouv.fr ont été écartées volontairement (`--sans-proxy`), ce n'est pas une panne.
+ */
+export function alertesCollecte(s: StatsCollecte, o: { gouvEcarteesParChoix: boolean }): string[] {
+  const alertes: string[] = []
+  if (s.sourcesEcartees && !o.gouvEcarteesParChoix) alertes.push(`${s.sourcesEcartees} source(s) de préfecture non visitée(s) : pas d'accès français`)
+  if (s.sourcesVisitees >= 10 && s.sourcesEnEchec * 2 > s.sourcesVisitees) alertes.push(`${s.sourcesEnEchec} source(s) en échec sur ${s.sourcesVisitees} visitée(s)`)
+  if (s.arretPrecoce) alertes.push('collecte interrompue par son budget de temps : toutes les sources n\'ont pas été visitées')
+  return alertes
+}
+
+const JOUR_MS = 86400e3
+const dernierSucces = (source: Source): Date | null => (source.verifiee_le ? new Date(source.verifiee_le) : null)
+/**
+ * Un PDF connu est-il à retélécharger à ce passage ? Chaque adresse a son jour dans un cycle de `periodeJours` (tiré de son
+ * empreinte, pour étaler la charge) ; elle est due si ce jour est tombé depuis la dernière visite réussie de sa source.
+ * Sans état à tenir : quel que soit le rythme des passages, chaque adresse est revue une fois par cycle.
+ */
+export function aRevoir(url: string, depuis: Date | null, now: Date, periodeJours: number): boolean {
+  if (!depuis || periodeJours <= 0) return false
+  const decalage = (parseInt(sha256(Buffer.from(url)).slice(0, 8), 16) % periodeJours) * JOUR_MS
+  const cycle = (d: Date) => Math.floor((d.getTime() - decalage) / (periodeJours * JOUR_MS))
+  return cycle(now) > cycle(depuis)
+}
+
 export async function collecter(deps: DepsCollecte, o: OptionsCollecte = {}): Promise<StatsCollecte> {
   const now = deps.now ?? (() => new Date()); const log = deps.log ?? (() => {})
   const profondeurMax = o.profondeurMax ?? 3; const joursRevisite = o.joursRevisiteUrl ?? 30; const maxPages = o.maxPagesParSource ?? 100
   const stats: StatsCollecte = { sourcesVisitees: 0, sourcesEnEchec: 0, pagesLues: 0, pdfVus: 0, pdfNouveaux: 0, pdfIgnores: 0, sourcesEcartees: 0, arretPrecoce: false, erreurs: [] }
-  const urlsVues = await deps.depot.urlsVuesDepuis(joursRevisite)
+  const urlsConnues = await deps.depot.urlsConnues()
   let sources = await deps.depot.sourcesActives()
   if (o.departements?.length) sources = sources.filter(s => o.departements!.includes(s.departement))
   if (o.exclureHotes) {
@@ -68,8 +94,11 @@ export async function collecter(deps: DepsCollecte, o: OptionsCollecte = {}): Pr
       stats.pagesLues++
       const parcours: Parcours = { visitees: new Set([source.url]), pdfs: 0, pagesSuivies: 0, plafondSignale: false }
       const statut = await parcourir(source, rep.octets.toString('utf8'), source.url, 0, parcours)
-      await deps.depot.majSanteSource(source.id, statut === 'ok', statut)
-      if (statut !== 'ok') stats.sourcesEnEchec++
+      // Une page qui répond mais ne propose aucun PDF (fédération ou consultation hors saison) n'est pas en panne ;
+      // un recueil sans aucun lien, si : son gabarit a changé.
+      const ok = statut === 'ok' || (statut === 'aucun_pdf' && source.type_source !== 'prefecture_raa')
+      await deps.depot.majSanteSource(source.id, ok, statut)
+      if (!ok) stats.sourcesEnEchec++
     } catch (e) {
       stats.sourcesEnEchec++; stats.erreurs.push(`${source.departement}/${source.type_source} : ${(e as Error).message}`)
       try { await deps.depot.majSanteSource(source.id, false, 'erreur_reseau') } catch (e2) { stats.erreurs.push(`${source.departement} santé : ${(e2 as Error).message}`) }
@@ -82,12 +111,12 @@ export async function collecter(deps: DepsCollecte, o: OptionsCollecte = {}): Pr
   // en début de mois n'est pas un échec).
   async function parcourir(source: Source, html: string, urlPage: string, profondeur: number, p: Parcours): Promise<'ok' | 'aucun_pdf' | 'structure_changee'> {
     const liens = extraireLiens(html, urlPage)
-    if (!liens.pdfs.length && !liens.sousPages.length && !liens.pagination.length) return profondeur === 0 ? 'structure_changee' : 'aucun_pdf'
+    if (!liens.pdfs.length && !liens.sousPages.length && !liens.pagination.length) return profondeur === 0 && source.type_source === 'prefecture_raa' ? 'structure_changee' : 'aucun_pdf'
     for (const lien of liens.pdfs) { p.pdfs++; await traiterLienPdf(source, lien) }
     if (source.type_source === 'prefecture_raa') {
       // Sous-pages (année → mois) : un niveau de plus ; pagination d'une page à contenu : même niveau (page sœur).
       const suivantes = [
-        ...(profondeur < profondeurMax ? pagesRaaAVisiter(liens, now()).map(u => ({ u, niveau: profondeur + 1 })) : []),
+        ...(profondeur < profondeurMax ? pagesRaaAVisiter(liens, now(), dernierSucces(source)).map(u => ({ u, niveau: profondeur + 1 })) : []),
         ...(liens.pdfs.length || liens.sousPages.length ? liens.pagination.map(u => ({ u, niveau: profondeur })) : []),
       ]
       for (const { u, niveau } of suivantes) {
@@ -108,7 +137,8 @@ export async function collecter(deps: DepsCollecte, o: OptionsCollecte = {}): Pr
 
   async function traiterLienPdf(source: Source, lien: Lien) {
     stats.pdfVus++
-    if (urlsVues.has(lien.url)) { stats.pdfIgnores++; return }
+    // PDF déjà archivé : revu une fois par période seulement (contenu remplacé sous la même adresse), jamais à chaque passage.
+    if (urlsConnues.has(lien.url) && !aRevoir(lien.url, dernierSucces(source), now(), joursRevisite)) { stats.pdfIgnores++; return }
     try {
       const rep = await deps.http.telecharger(lien.url)
       if (rep.statut !== 200 || rep.erreur) { stats.erreurs.push(`${source.departement} pdf ${lien.url} : ${rep.statut} ${rep.erreur ?? ''}`.trim()); return }
@@ -119,7 +149,7 @@ export async function collecter(deps: DepsCollecte, o: OptionsCollecte = {}): Pr
 
   async function traiterPdf(source: Source, lien: Lien, rep: Telechargement) {
     const sha = sha256(rep.octets)
-    if ((await deps.depot.shaConnus([sha])).has(sha)) { stats.pdfIgnores++; urlsVues.add(lien.url); return }
+    if ((await deps.depot.shaConnus([sha])).has(sha)) { stats.pdfIgnores++; urlsConnues.add(lien.url); return }
     const titre = titreDocument(lien) // texte du lien, sinon nom de fichier de l'URL
     // Saison : celle du titre, sinon celle du nom de fichier, sinon la campagne en cours ; la lecture mécanique la corrige d'après l'en-tête de l'acte.
     const saison = saisonDepuisTexte(titre) ?? saisonDepuisTexte(nomFichier(lien.url)) ?? saisonDeCampagne(now())
@@ -128,9 +158,9 @@ export async function collecter(deps: DepsCollecte, o: OptionsCollecte = {}): Pr
     try {
       await deps.depot.creerDocument({ departement: source.departement, saison, source_id: source.id, url: lien.url, titre, sha256: sha, r2_key, taille_octets: rep.octets.length })
     } catch (e) {
-      if (e instanceof DoublonShaError) { stats.pdfIgnores++; urlsVues.add(lien.url); return } // même contenu déjà inséré (course ou autre source)
+      if (e instanceof DoublonShaError) { stats.pdfIgnores++; urlsConnues.add(lien.url); return } // même contenu déjà inséré (course ou autre source)
       throw e
     }
-    urlsVues.add(lien.url); stats.pdfNouveaux++; log(`${source.departement} nouveau : ${titre}`)
+    urlsConnues.add(lien.url); stats.pdfNouveaux++; log(`${source.departement} nouveau : ${titre}`)
   }
 }

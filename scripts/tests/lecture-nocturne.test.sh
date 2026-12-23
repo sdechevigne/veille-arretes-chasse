@@ -125,11 +125,12 @@ lancer() {  # lancer <scénario> [VAR=val ...] ; code de sortie dans RC, sortie 
 }
 dernier_webhook() { tail -n1 "$RACINE/webhook.log"; }
 
-echo "# 1. passage calme : rien à notifier, code 0, secrets absents d'opencode, valeur à métacaractères préservée"
+echo "# 1. passage calme : code 0, secrets absents d'opencode, valeur à métacaractères préservée"
 preparer calme; lancer calme FAKE_LIRE=calme
 verifie "code 0" '[ "$RC" = 0 ]'
 verifie "aucune notification" '[ ! -s "$RACINE/webhook.log" ]'
-verifie "notifier non appelé" '! grep -q "^notifier" "$RACINE/appels" 2>/dev/null'
+# Le script appelle toujours `notifier` : c'est la commande qui se tait quand rien ne s'est passé (règle testée dans src/manta.test.ts).
+verifie "notifier appelé sur le fichier du passage" 'grep -q "^notifier .*--fichier .*passages/.*\.json" "$RACINE/appels"'
 verifie "secret à métacaractères lu tel quel" '[ "$(cat "$RACINE/appels.secret")" = '"'"'a$b"c d;e`f` \g'"'"' ]'
 verifie "environnement d'opencode sans secret ni MANTA" '! grep -qE "MANTA|SUPABASE|R2_" "$D/home/fake-oc-env"'
 verifie "mot de passe transmis à lire-claude" '[ ! -e "$RACINE/appels.erreurs" ]'

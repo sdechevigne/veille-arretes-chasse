@@ -105,7 +105,10 @@ export const DOMAINES_PREFECTURES: Record<string, string> = {
   '95': 'www.val-doise.gouv.fr', // Val-d'Oise
 }
 
-const NOTE_SITE_TIERS = 'amorçage 2026-10 depuis arretes.url_source — à corriger à la main (page /IMG/pdf non navigable)'
+const NOTE_SITE_TIERS = 'amorçage depuis arretes.url_source — à corriger à la main (page /IMG/pdf non navigable)'
+const NOTE_FICHIER_DIRECT = 'amorçage depuis arretes.url_source — fichier PDF direct : à remplacer par la page de la fédération qui publie les arrêtés'
+/** Adresse d'un fichier PDF : une telle source ne montrera jamais l'arrêté de la saison suivante. */
+export const estFichierDirect = (url: string): boolean => { try { return /\.pdf$/i.test(new URL(url).pathname) } catch { return false } }
 const CHEMIN_RAA = '/Publications/Recueil-des-actes-administratifs'
 
 /** URL sans son dernier segment de chemin (ni paramètres ni ancre). */
@@ -119,8 +122,13 @@ function depuisUrlSource(departement: string, urlSource: string): SourceDerivee 
   let u: URL
   try { u = new URL(urlSource) } catch { return null }
   const hote = u.hostname.toLowerCase()
-  // Hors .gouv.fr : fédération des chasseurs, visitée avec succès en 2026 → URL gardée telle quelle.
-  if (!hote.endsWith('.gouv.fr')) return { departement, type_source: 'federation', url: urlSource, verifiee: true }
+  // Hors .gouv.fr : fédération des chasseurs. Une page est gardée telle quelle ; un PDF direct est gardé faute de mieux
+  // (rien ne permet de deviner la page qui le publie), mais non vérifié et noté : il faut y mettre la page à la main.
+  if (!hote.endsWith('.gouv.fr')) {
+    return estFichierDirect(urlSource)
+      ? { departement, type_source: 'federation', url: urlSource, verifiee: false, note: NOTE_FICHIER_DIRECT }
+      : { departement, type_source: 'federation', url: urlSource, verifiee: true }
+  }
   // Site de l'État autre que la préfecture (ex. DRIEAT Île-de-France) : on garde le dossier parent, à confirmer.
   if (hote !== DOMAINES_PREFECTURES[departement]) return { departement, type_source: 'prefecture_chasse', url: pageParente(u), verifiee: false, note: NOTE_SITE_TIERS }
   // Un PDF direct n'apprend rien de plus que le recueil : seul le RAA est amorcé.
@@ -144,13 +152,13 @@ export function deriverSources(arretes: ArreteUrl[]): SourceDerivee[] {
 
 const litteral = (s: string) => `'${s.replace(/'/g, "''")}'`
 
-/** SQL d'insertion idempotent (ON CONFLICT DO NOTHING) ; `verifiee_le = now()` pour les sources vérifiées. */
+/** SQL d'insertion idempotent (ON CONFLICT DO NOTHING) ; `verifiee_le = now()` pour les sources vérifiées ; `created_at` date l'amorçage. */
 export function sqlAmorcage(sources: SourceDerivee[]): string {
   if (sources.length === 0) return ''
   const lignes = [...sources]
     .sort((a, b) => a.departement.localeCompare(b.departement) || a.type_source.localeCompare(b.type_source) || a.url.localeCompare(b.url))
     .map(s => {
-      const note = s.note ?? (s.type_source === 'prefecture_raa' ? 'amorçage 2026-10 heuristique domaine' : 'amorçage 2026-10 depuis arretes.url_source')
+      const note = s.note ?? (s.type_source === 'prefecture_raa' ? 'amorçage heuristique domaine' : 'amorçage depuis arretes.url_source')
       return `  (${litteral(s.departement)}, ${litteral(s.type_source)}, ${litteral(s.url)}, ${s.verifiee ? 'now()' : 'NULL'}, ${litteral(note)})`
     })
   return `INSERT INTO public.arretes_sources (departement, type_source, url, verifiee_le, notes) VALUES\n${lignes.join(',\n')}\nON CONFLICT (departement, type_source, url) DO NOTHING;\n`

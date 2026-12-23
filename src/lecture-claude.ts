@@ -25,7 +25,9 @@ export interface OptionsLectureClaude {
   budgetTokens?: number
 }
 export interface StatsLectureClaude {
-  traites: number; publie: number; publieNote: number; enAttente: number; ignores: number; sansLecture: number; erreurs: number
+  traites: number; publie: number; publieNote: number; enAttente: number;
+  /** Propositions réellement écrites dans le calendrier (mode auto) ; en observation, toujours 0. */
+  ecrites: number; ignores: number; sansLecture: number; erreurs: number
   /** Documents laissés a_lire faute d'image de page (ImageAbsente) : ni traités, ni en erreur ; repris au passage suivant. */
   attenteImages: number
   arretQuota: boolean; arretBudget: boolean; arretPrecoce: boolean
@@ -55,7 +57,7 @@ export async function lireAvecClaude(deps: DepsLectureClaude, o: OptionsLectureC
   // Journal défaillant : ne doit jamais faire échouer ni re-marquer un document (la trace est un confort, pas un état).
   const log = (l: string) => { try { deps.log?.(l) } catch { /* journal indisponible */ } }
   const now = deps.now ?? (() => new Date())
-  const stats: StatsLectureClaude = { traites: 0, publie: 0, publieNote: 0, enAttente: 0, ignores: 0, sansLecture: 0, erreurs: 0, attenteImages: 0, arretQuota: false, arretBudget: false, arretPrecoce: false, arretPanne: null, tokens: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, decisions: [] }
+  const stats: StatsLectureClaude = { traites: 0, publie: 0, publieNote: 0, enAttente: 0, ecrites: 0, ignores: 0, sansLecture: 0, erreurs: 0, attenteImages: 0, arretQuota: false, arretBudget: false, arretPrecoce: false, arretPanne: null, tokens: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, decisions: [] }
   let pannesDAffilee = 0
   for (const doc of await deps.depot.documentsALire(o.limite, now(), o.departements)) {
     if (o.echeance && now() >= o.echeance) { stats.arretPrecoce = true; log('échéance atteinte : lecture Claude interrompue'); break }
@@ -81,6 +83,7 @@ export async function lireAvecClaude(deps: DepsLectureClaude, o: OptionsLectureC
     stats.traites++
     if (!r) continue
     if (r.decision === 'publie') stats.publie++; else if (r.decision === 'publie_note') stats.publieNote++; else stats.enAttente++
+    if (r.ecrit) stats.ecrites++
     stats.decisions.push({ documentId: doc.id, departement: doc.departement, decision: r.decision })
     log(`${doc.departement} ${r.decision} : ${r.motif}`)
   }
