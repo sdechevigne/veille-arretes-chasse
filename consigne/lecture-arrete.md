@@ -34,7 +34,7 @@ Tout vient du texte fourni. Une période n'existe que si l'arrêté donne des **
 - Les dates de sortie sont au format `AAAA-MM-JJ`.
 
 ## Pièges fréquents
-- **Projet ou signé** : le titre et le type détecté ne font pas foi. Un arrêté est signé si et seulement s'il porte un numéro complet, une date « Fait à <ville>, le <date> » et un signataire. Blancs (« N° 2026-DDT- », « <ville>, le »), mention « projet », consultation du public en cours → projet.
+- **Projet ou signé** : le titre et le type détecté ne font pas foi. Signé = date de signature **et** signataire (nom sous « Le préfet » / « Pour le préfet », ou « signé ») ; le numéro n'est pas exigé. Date en blanc (« <ville>, le »), mention « projet », consultation du public en cours → projet.
 - **Arrêtés de CABINET / SIDPC** « risque incendie », « accès aux forêts » : ils citent la chasse comme simple exception et ne datent aucune espèce → aucune période ; décris l'acte dans `objet`.
 - **Ouverture anticipée seule** (sanglier, chevreuil, cerf avant l'ouverture générale) : n'en conclus pas que l'arrêté général est lu ; ne rends que ce qui est daté dans le texte fourni.
 - **Renard** : souvent deux périodes, la générale et une anticipée à l'approche/affût ou en battue qui « suit » le sanglier ou le chevreuil. Cherche les deux.
@@ -63,8 +63,8 @@ Une citation retouchée, reformulée ou assemblée de deux morceaux sera rejeté
 
 ## Champ `acte`
 - `numero` : numéro de l'arrêté tel qu'écrit, `null` s'il est absent ou laissé en blanc.
-- `date` : date de signature « Fait à …, le … » au format `AAAA-MM-JJ`, sinon `null`.
-- `signe` : `true` seulement si numéro complet **et** date « Fait à … le … » **et** signataire ; sinon `false`.
+- `date` : date de signature `AAAA-MM-JJ`, sinon `null`. À lire dans « Fait à …, le … » ; à défaut dans le titre (« Arrêté du 21 mai 2026 », « en date du … ») ou l'en-tête (« <ville>, le <date> ») ; à défaut dans un numéro qui la contient (`16-2026-05-29-00006`). Tampon dateur abîmé (« le | 9 JUIN 2076 ») : ne devine pas, `null` et une note.
+- `signe` : `true` seulement si date de signature **et** signataire ; sinon `false`.
 - `departement_lu` : nom officiel du département lu dans l'en-tête, seul, sans article ni « département » / « préfecture » (`Manche`, `Côtes-d'Armor`, `Meurthe-et-Moselle`), `null` si absent. Ne le recopie pas de la ligne 1.
 - `saison_lue` : campagne lue dans le texte (« 2026-2027 »), `null` si absente. Ne la recopie pas de la ligne 1.
 - `objet` : une phrase qui dit ce que fait l'acte.

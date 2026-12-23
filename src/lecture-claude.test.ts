@@ -527,13 +527,19 @@ describe('lireAvecClaude', () => {
     expect(m.journal.some(l => l.startsWith('54 en attente : payload refusé : espece hors vocabulaire'))).toBe(true)
   })
 
-  it('« signé » sans date de signature : refus de validation, document sorti de la file, non relu au passage suivant', async () => {
+  it('« signé » sans date de signature : proposition soumise comme non signée, avec sa note', async () => {
     const sansDate = sortie({ acte: { ...ACTE, date: null } })
     const m = await monter([{}], [ok(sansDate)])
-    expect(await m.lancer()).toMatchObject({ sansLecture: 1, erreurs: 0 })
-    expect(m.doc(0)).toMatchObject({ statut_traitement: 'en_attente', erreur: 'payload refusé : statut "signe" mais date_signature absente ; preuve.signature_detectee vide' })
-    expect(await m.lancer()).toMatchObject({ traites: 0, sansLecture: 0 })
-    expect(m.lecteur.requetes).toHaveLength(1)
+    expect(await m.lancer()).toMatchObject({ sansLecture: 0, erreurs: 0 })
+    expect(m.depot.etat.propositions[0].payload.arrete).toMatchObject({ statut: 'en_attente_signature', date_signature: null })
+    expect(m.depot.etat.propositions[0].lecture.notes).toContain('date de signature illisible')
+  })
+
+  it('date de signature hors de la campagne : écartée, proposition soumise comme non signée', async () => {
+    const m = await monter([{}], [ok(sortie({ acte: { ...ACTE, date: '2024-07-29' } }))])
+    await m.lancer()
+    expect(m.depot.etat.propositions[0].payload.arrete).toMatchObject({ statut: 'en_attente_signature', date_signature: null })
+    expect(m.depot.etat.propositions[0].lecture.notes).toContain('hors de la campagne')
   })
 
   it('erreur de lecture ancienne : relue, le compteur de tentatives avance', async () => {

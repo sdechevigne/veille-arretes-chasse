@@ -94,3 +94,18 @@
 94	native	15/12/15	diff	0.80	pub=14	retrouvées=8/8/8	en_attente:1345 en_attente:145 en_attente:1345
 95	ocr_ok	x/x/x	incomplet		pub=15	retrouvées=	sans proposition sans proposition sans proposition
 {'lisibles': 65, '3_lectures': 46, 'identiques': 11, 'dec_en_attente': 152, 'telechargement_echec': 30, 'dec_sans proposition': 43}
+
+== Second essai, même jour, après corrections (65 arrêtés, 3 lectures, relecture sur image active) ==
+Corrections : dates des tableaux et de l'OCR (20/09/26, 15.09.2026, 1”avril, 31janvier), titre d'espèce au-dessus de ses lignes,
+titre commun à plusieurs espèces, signature sans numéro exigé, date de signature illisible ou hors campagne = lecture gardée avec note.
+
+                                         avant      après
+Périodes refusées par les preuves        42 %       24 %   (rejeu hors ligne, sans les levées sur image)
+Propositions aux preuves vertes          22/152     34/147
+Publiables par la base                   0          1
+Lectures perdues (signé sans date)       26         0      (mesuré sur les 42 arrêtés concernés, 1 lecture)
+Arrêtés signés reconnus signés (42)      1          12     (24 restent « non signés » : date illisible sur le scan)
+Durée médiane d'une lecture              71 s       165 s  (relecture sur image comprise)
+
+Ce qui bloque encore : tableaux numérisés (espèce introuvable près de ses dates, tableau lu en colonnes), lectures texte / image
+divergentes (54), espèces de l'arrêté non rendues faute de citation conforme (145 cas sur un passage), date de signature en tampon.

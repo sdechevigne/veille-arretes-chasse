@@ -173,6 +173,14 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
   notes.push(...conso.journal)
   const zones = zonesNonReprises(publiee.periodes, conso.periodes)
   const c1 = zones.length ? { ok: false, details: [...c1Preuves.details, ...zones] } : c1Preuves
+  // Signataire lu mais date de signature illisible (tampon dateur d'un scan) : la lecture n'est pas jetée, elle part en
+  // contrôle comme non signée, avec sa note. Un statut signé sans date serait refusé plus bas (validerVocabulaire).
+  // Date de signature hors de la campagne (tampon mal lu : « 29/07/2024 » pour 2026-2027) : jamais retenue comme preuve de signature.
+  const [an1, an2] = saison.split('-')
+  if (acte.signe && acte.date && (acte.date < `${an1}-01-01` || acte.date > `${an2}-06-30`)) {
+    notes.push(`date de signature ${acte.date} hors de la campagne ${saison} : écartée, à vérifier sur le document`); acte.date = null
+  }
+  if (acte.signe && !acte.date) { acte.signe = false; notes.push('signataire lu, date de signature illisible : statut signé non retenu, à vérifier sur le document') }
   if (type === 'projet' && acte.signe) notes.push('projet lu comme signé : statut signé retenu')
   const nom = deps.noms[dept] ?? dept
   const noteDept = deptDetecte(acte.departement_lu, nom).note
