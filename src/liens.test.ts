@@ -93,6 +93,12 @@ describe('robustesse', () => {
     expect(l.pdfs).toEqual([{ url: 'https://www.exemple.gouv.fr/a/doc.pdf?x=1&y=2', texte: 'Arrêté d\'ouverture & clôture PDF' }])
     expect(decoderEntites('&amp;lt; &unknown; &#x1F600;')).toBe('&lt; &unknown; 😀')
   })
+  it('sites de fédérations : href entre apostrophes, lien http d’une page https, téléchargement sans extension', () => {
+    const html = "<a href='http://www.fdc.test/wp-content/uploads/AP.pdf' class='bouton'>Arrêté</a>"
+      + '<a href="/download_file/c4393ea5-76ea/1185">Arrêté d\'ouverture</a><a href="http://autre.test/x.pdf">Ailleurs</a>'
+    const l = extraireLiens(html, 'https://www.fdc.test/arretes/')
+    expect(l.pdfs.map(p => p.url)).toEqual(['https://www.fdc.test/wp-content/uploads/AP.pdf', 'https://www.fdc.test/download_file/c4393ea5-76ea/1185', 'http://autre.test/x.pdf'])
+  })
   it('PDF reconnu malgré ?query et #fragment ; un .pdf dans la query n’en fait pas un PDF', () => {
     const html = '<a href="/f/a.PDF?dl=1#p2">A</a><a class="fr-card__link" href="/page?file=b.pdf">B</a>'
     const l = extraireLiens(html, 'https://www.exemple.gouv.fr/')

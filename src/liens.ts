@@ -4,7 +4,8 @@ import { sansAccents as sansAccentsBrut } from './texte.ts'
 export interface Lien { url: string; texte: string }
 export interface Liens { pdfs: Lien[]; sousPages: Lien[]; pagination: string[] }
 
-const RE_A = /<a\b([^>]*)href="([^"]+)"([^>]*)>([\s\S]*?)<\/a>/gi
+// href entre guillemets ou entre apostrophes (certains sites de fédérations écrivent href='…').
+const RE_A = /<a\b([^>]*)href=(?:"([^"]+)"|'([^']+)')([^>]*)>([\s\S]*?)<\/a>/gi
 const MOIS = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre']
 
 const sansAccents = (s: string) => sansAccentsBrut(s).toLowerCase()
@@ -31,10 +32,17 @@ function decoderSansErreur(s: string): string {
 function absolue(href: string, base: string): string | null {
   const h = decoderEntites(href).trim()
   if (!h || h.startsWith('#') || /^(javascript|mailto|tel):/i.test(h)) return null
-  try { const u = new URL(h, base); if (u.protocol !== 'http:' && u.protocol !== 'https:') return null; u.hash = ''; return u.href } catch { return null }
+  try {
+    const u = new URL(h, base); if (u.protocol !== 'http:' && u.protocol !== 'https:') return null
+    // Page servie en https qui écrit ses propres liens en http:// : même site, donc https (une adresse http est refusée plus loin).
+    const b = new URL(base); if (u.protocol === 'http:' && b.protocol === 'https:' && u.hostname === b.hostname) u.protocol = 'https:'
+    u.hash = ''; return u.href
+  } catch { return null }
 }
 const estPdf = (url: string) => {
-  try { return /\.pdf$/i.test(new URL(url).pathname) || /\/contenu\/telechargement\//i.test(new URL(url).pathname) } catch { return false }
+  // Adresses de téléchargement sans extension (préfectures : /contenu/telechargement/ ; certaines fédérations : /download_file/).
+  // Le contenu est vérifié après téléchargement : un lien qui ne livre pas un PDF est simplement écarté.
+  try { const chemin = new URL(url).pathname; return /\.pdf$/i.test(chemin) || /\/contenu\/telechargement\/|\/download_file\//i.test(chemin) } catch { return false }
 }
 function dernierSegment(url: string): string {
   try { return new URL(url).pathname.split('/').pop() ?? '' } catch { return url.split(/[?#]/)[0].split('/').pop() ?? '' }
@@ -45,8 +53,8 @@ export function extraireLiens(html: string, urlPage: string): Liens {
   const pdfs: Lien[] = []; const sousPages: Lien[] = []; const pagination: string[] = []
   const vus = new Set<string>()
   for (const m of html.matchAll(RE_A)) {
-    const attrs = `${m[1]} ${m[3]}`; const url = absolue(m[2], urlPage); if (!url || estPartage(url)) continue
-    const texte = texteBrut(m[4])
+    const attrs = `${m[1]} ${m[4]}`; const url = absolue(m[2] ?? m[3], urlPage); if (!url || estPartage(url)) continue
+    const texte = texteBrut(m[5])
     if (/fr-pagination__link/.test(attrs)) { if (!/aria-current/.test(attrs) && !pagination.includes(url)) pagination.push(url); continue }
     if (estPdf(url)) { if (!vus.has(url)) { vus.add(url); pdfs.push({ url, texte }) }; continue }
     // Carte de sous-page : lien `fr-card__link` (pages d'année) ou lien nu dans le titre de carte `fr-card__title` (racines).
