@@ -18,6 +18,13 @@ const RE_BLOC_SIGNE = new RegExp(DEBUT_SIGNATURE + String.raw`[^\d\n]{0,2}\d`, '
 const RE_DISPOSITIF = /^[ \t]*arrete[ \t]*:?[ \t]*$/m
 
 const RE_ANNUEL = [/ouverture/, /cloture|fermeture/, /chasse/]
+// Arrêté annuel nommé par sa campagne, sans les mots « ouverture » et « clôture » : « relatif à l'exercice de la chasse pour la
+// campagne 2026-2027 », « relatif à la période de chasse pour la campagne 2026 / 2027 ».
+const RE_CAMPAGNE = /(?:campagne|saison)(?:\s+cynegetique|\s+de\s+chasse)?\s+20\d\d\s*[-/]\s*20\d\d/
+// Couverture d'un recueil : l'en-tête est un sommaire de plusieurs actes. L'arrêté annuel qui s'y trouve l'emporte sur ses voisins.
+const RE_RECUEIL = /recueil\s+des\s+actes\s+administratifs/
+const RE_ANNUEL_AU_SOMMAIRE = /arrete[^.]{0,200}?ouverture[^.]{0,120}?(?:cloture|fermeture)[^.]{0,120}?chasse/g
+const RE_MODIFIE = /modifi|prolongation|prorogation/
 const RE_PONCTUEL = /battue administrative|destruction|chasse particuliere|restriction|suspension|incendie|peste porcine|louveterie|tir de nuit|tirs? de defense|plan de chasse/
 
 export function classer(titre: string, texte: string): TypeDetecte {
@@ -27,6 +34,7 @@ export function classer(titre: string, texte: string): TypeDetecte {
   if (!parleDeChasse(`${titre}\n${texte}`)) return 'hors_sujet'
   const dispositif = RE_DISPOSITIF.exec(tout)
   const signe = RE_BLOC_SIGNE.test(tout) || (dispositif !== null && /\bsigne\b/.test(tout.slice(dispositif.index)))
+  if (RE_RECUEIL.test(objet) && [...objet.matchAll(RE_ANNUEL_AU_SOMMAIRE)].some(m => !RE_MODIFIE.test(m[0]))) return 'annuel'
   if (/projet d'?arrete|consultation du public|participation du public/.test(objet) && !signe) return 'projet'
   if (/modifiant l'?arrete|portant modification|arrete modificatif|prolongation|prorogation/.test(objet)) return 'modificatif'
   if (/susceptibles d'?occasionner des degats|\besod\b|nuisibles/.test(objet)) return 'esod'
@@ -35,6 +43,8 @@ export function classer(titre: string, texte: string): TypeDetecte {
   for (const zone of [objet, t]) {
     if (RE_ANNUEL.every(re => re.test(zone))) return 'annuel'
     if (RE_PONCTUEL.test(zone)) return 'ponctuel'
+    // Seulement sur l'objet : dans les visas, une campagne citée ne dit rien de l'acte.
+    if (zone === objet && /\bchasse\b/.test(objet) && RE_CAMPAGNE.test(objet)) return 'annuel'
   }
   return 'indetermine'
 }

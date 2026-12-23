@@ -61,7 +61,9 @@ export function creerTelechargeur(o: OptionsHttp = {}, exec: Exec = execCurl): T
   }
 
   return {
-    async telecharger(url) {
+    async telecharger(adresse) {
+      // Adresse normalisée : un accent ou une espace écrits tels quels (« AP_Période.pdf ») font refuser la requête par curl.
+      const url = new URL(adresse).href
       const hote = new URL(url).host
       let dernier: Telechargement | null = null
       for (let i = 0; i < tentatives; i++) {

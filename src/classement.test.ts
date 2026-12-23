@@ -23,6 +23,18 @@ describe('classer', () => {
     expect(classer('', 'PROJET D’ARRÊTÉ relatif à la chasse, consultation du public\nVU l’arrêté signé le 3 mai 2026\nARRÊTE\nArticle 1')).toBe('projet')
     expect(classer('', 'Arrêté relatif à l’ouverture et à la clôture de la chasse, consultation du public\nVU le code\nARRÊTE\nArticle 1\nLe présent arrêté est signé')).toBe('annuel')
   })
+  it('arrêté annuel nommé par sa campagne, sans « ouverture » ni « clôture » (22, 51, 56)', () => {
+    const visas = "Vu l'arrêté du 1er août 1986 relatif à divers procédés de chasse, de destruction des animaux nuisibles ;\nVu le plan de chasse ;\nARRÊTE\n"
+    expect(classer('', `Arrêté relatif à l'exercice de la chasse dans le département des Côtes-d'Armor\npour la campagne 2026-2027\n${visas}`)).toBe('annuel')
+    expect(classer('', `ARRÊTÉ RELATIF À LA PÉRIODE DE CHASSE\npour la campagne 2026 / 2027\n${visas}`)).toBe('annuel')
+    expect(classer('', `Arrêté fixant le plan de chasse pour la campagne 2026-2027\n${visas}`)).toBe('ponctuel')
+    expect(classer('', `Arrêté portant suspension de la chasse\nVu l'arrêté relatif à la chasse pour la campagne 2026-2027 ;\n`)).toBe('ponctuel')
+  })
+  it('couverture de recueil : l’arrêté annuel du sommaire l’emporte, pas son modificatif', () => {
+    const couverture = 'RECUEIL DES ACTES ADMINISTRATIFS SPÉCIAL\nSommaire\nArrêté préfectoral classant le pigeon ramier sur la liste des espèces susceptibles d\'occasionner des dégâts. (2 pages)\n'
+    expect(classer('', `${couverture}Arrêté préfectoral relatif à l'ouverture et à la\nclôture de la chasse pour la campagne 2026-2027. (8 pages)\n`)).toBe('annuel')
+    expect(classer('', `${couverture}Arrêté modifiant l'arrêté relatif à l'ouverture et à la clôture de la chasse. (2 pages)\n`)).not.toBe('annuel')
+  })
   it('prolongation / prorogation : modificatif', () => {
     expect(classer('', 'Arrêté portant prorogation de la période de chasse du sanglier')).toBe('modificatif')
   })
