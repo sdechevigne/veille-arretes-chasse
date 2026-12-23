@@ -1,7 +1,7 @@
 import json,glob,os,sys,collections
 S='/tmp/claude-0/s/443659817958/scratchpad'
 cal=json.load(open('/home/user/meschasses-landing/src/data/calendrier-chasse.json'))['departements']
-P=['p1','p2','p3']
+P=os.environ.get('ESSAI_PASSAGES','p1,p2,p3').split(',')
 def cle(p): return (p['espece_code'],p['date_ouverture'],p['date_fermeture'],p.get('mode_chasse'))
 def dates(p): return (p['espece_code'],p['date_ouverture'],p['date_fermeture'])
 lignes=[];tot=collections.Counter()

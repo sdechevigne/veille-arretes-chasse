@@ -762,3 +762,34 @@ describe('levableSurImage — extraits', () => {
     expect(levableSurImage({ page: 1, detail: '', nature: 'extraits_eloignes' })).toBe(false)
   })
 })
+
+describe('verifierPreuves : titre d’espèce au-dessus de ses lignes', () => {
+  const remplissage = (n: number) => 'Tir autorisé tous les jours sur autorisation du détenteur du droit de chasse. '.repeat(n)
+  const rubrique = (entre: string) => [page(1, `LE SANGLIER\n${entre}\nEn battue     01/10/26     28/02/27     Selon le calendrier transmis`)]
+  const CITATION = 'En battue     01/10/26     28/02/27'
+  const battue = (extraits: string[], o: Partial<PeriodeLue> = {}) => periode({ citation: CITATION, page: 1, espece_code: 'sanglier',
+    date_ouverture: '2026-10-01', date_fermeture: '2027-02-28', preuve: { article: '1', citation: CITATION, page: 1, annee_deduite: false, extraits }, ...o })
+  it('accepte le titre de l’espèce à plus de 600 caractères quand aucune autre espèce ne s’intercale', () => {
+    const r = verifierPreuves(lecture([battue(['LE SANGLIER'])]), rubrique(remplissage(12)), SAISON)
+    expect(r.details).toEqual([])
+  })
+  it('refuse ce titre dès qu’une autre espèce s’intercale', () => {
+    const r = verifierPreuves(lecture([battue(['LE SANGLIER'])]), rubrique(`${remplissage(6)}LE CHEVREUIL\n${remplissage(6)}`), SAISON)
+    expect(r.ok).toBe(false)
+    expect(r.details.join(' ')).toMatch(/séparé de la citation par une autre espèce \(chevreuil\)/)
+  })
+  it('refuse ce titre au-delà d’une page de distance', () => {
+    const r = verifierPreuves(lecture([battue(['LE SANGLIER'])]), rubrique(remplissage(40)), SAISON)
+    expect(r.details.join(' ')).toMatch(/trop éloigné de la citation/)
+  })
+  it('accepte un titre commun à plusieurs espèces (« Cerf et mouflon »)', () => {
+    const pages = [page(1, 'Cerf et mouflon\nEn battue     01/10/26     28/02/27     Plan de chasse')]
+    const r = verifierPreuves(lecture([battue(['Cerf et mouflon'], { espece_code: 'cerf' })]), pages, SAISON)
+    expect(r.details).toEqual([])
+  })
+  it('refuse un extrait qui porte des dates entre deux espèces', () => {
+    const pages = [page(1, 'Cerf 01/09/26 19/09/26 Mouflon\nEn battue     01/10/26     28/02/27     Plan de chasse')]
+    const r = verifierPreuves(lecture([battue(['Cerf 01/09/26 19/09/26 Mouflon'], { espece_code: 'cerf' })]), pages, SAISON)
+    expect(r.ok).toBe(false)
+  })
+})

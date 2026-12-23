@@ -6,7 +6,7 @@ import { TRAVAIL } from './commun.ts'
 
 const natures: Record<string, number> = {}; let periodes = 0, enEchec = 0, props = 0, propsOk = 0
 const exemples: string[] = []; const filtre = process.argv[2]
-for (const passage of ['p1', 'p2', 'p3']) for (const f of readdirSync(join(TRAVAIL, 'passages', passage)).filter(f => !f.includes('rpc'))) {
+for (const passage of (process.env.ESSAI_PASSAGES ?? 'p1,p2,p3').split(',')) for (const f of readdirSync(join(TRAVAIL, 'passages', passage)).filter(f => !f.includes('rpc'))) {
   const j = JSON.parse(readFileSync(join(TRAVAIL, 'passages', passage, f), 'utf8')); const p = j.proposition; if (!p) continue
   const doc = JSON.parse(readFileSync(join(TRAVAIL, 'docs', f), 'utf8')).document
   const pages = JSON.parse(readFileSync(join(TRAVAIL, 'archive', doc.texte_r2_key), 'utf8')).pages

@@ -31,15 +31,20 @@ function claude(args: string[], entree: string, delaiMs: number): Promise<{ code
     p.stdin.end(entree)
   })
 }
-/** Même consigne et même validation que le lecteur de nuit ; pas de relance corrective ni d'images. */
+/** Même consigne et même validation que le lecteur de nuit ; pas de relance corrective. */
 export function lecteurCli(journal: object[]): Lecteur {
   return {
     async lire(req: RequeteLecture) {
       const debut = Date.now()
       const fin = (r: any) => { journal.push({ modele: req.modele, ms: Date.now() - debut, images: req.images?.length ?? 0, ok: r.ok, erreur: r.erreur, message: r.message?.slice(0, 300), usage: r.usage }); return r }
-      if (req.images?.length) return fin({ ok: false, erreur: 'cli', message: 'banc d’essai : lecture d’images non disponible' })
+      // Texte et images de pages dans un seul message, comme le lecteur de nuit (pages annoncées dans l'ordre des pièces).
+      const images = req.images ?? []
+      const texte = images.length ? `${req.texte}\n\nImages jointes, dans l’ordre : ${images.map(im => `page ${im.page}`).join(', ')}.` : req.texte
+      const message = JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: texte },
+        ...images.map(im => ({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: im.png.toString('base64') } }))] } })
       const systeme = `${req.systeme}\n\n## Format de sortie\nRéponds UNIQUEMENT par un objet JSON conforme au schéma JSON ci-dessous : aucun texte avant ni après, aucun bloc de code.\n${JSON.stringify(schemaSansMeta(req.schema))}`
-      const r = await claude(['-p', '--model', MODELES[req.modele], '--system-prompt', systeme, '--tools', '', '--strict-mcp-config', '--output-format', 'json'], req.texte, req.delaiMs ?? 240_000)
+      const r = await claude(['-p', '--model', MODELES[req.modele], '--system-prompt', systeme, '--tools', '', '--strict-mcp-config', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], message + '\n', req.delaiMs ?? 240_000)
+      r.sortie = r.sortie.trim().split('\n').filter(l => l.includes('"type":"result"')).at(-1) ?? r.sortie
       if (r.delai) return fin({ ok: false, erreur: 'timeout', message: 'délai dépassé' })
       let env: any
       try { env = JSON.parse(r.sortie) } catch { return fin({ ok: false, erreur: 'cli', message: `sortie illisible (code ${r.code}) : ${(r.sortie || r.err).slice(0, 300)}` }) }

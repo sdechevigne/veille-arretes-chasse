@@ -32,6 +32,10 @@ export interface VerificationPreuves {
 
 /** Écart maximal (caractères du texte de page normalisé) entre le début de la citation et celui d'un extrait (Ruling R43). */
 export const DISTANCE_MAX_FRAGMENTS = 600
+/** Écart maximal pour l'extrait qui porte le titre de l'espèce au-dessus de ses lignes (« LE SANGLIER », puis une ligne par mode
+ *  de chasse) : la rubrique d'une espèce dépasse souvent 600 caractères. La garantie vient alors de la règle de ligne, inchangée :
+ *  aucune autre espèce entre ce titre et la citation (preuveComposee). */
+export const DISTANCE_MAX_TITRE_ESPECE = 2500
 /** Fenêtre (caractères normalisés) qui suit « ouverture générale » / « clôture générale », où est lue la date générale. */
 export const FENETRE_DATES_GENERALES = 200
 // Expressions sur texte normalisé (accents retirés).
@@ -182,6 +186,13 @@ function preuveComposee(page: string, citation: Fragment, extraits: Fragment[], 
     .map(m => ({ debut: f.debut + m.index, fin: f.debut + m.index + m[0].length }))
   const datesDeFragment = (f: Fragment): DateSituee[] => datesPositionnees(tranche(f), saison)
     .map(d => ({ iso: d.iso, debut: f.debut + d.debut, fin: f.debut + d.fin, fragment: f }))
+  // Titre commun à plusieurs espèces (« Cerf et Mouflon », « Daim, cerf, chevreuil ») : dans un extrait qui ne porte aucune date
+  // après le nom de l'espèce, les autres espèces nommées jusqu'à la fin de l'extrait partagent la ligne, elles ne la séparent pas.
+  // La ligne de l'espèce commence alors à la fin de l'extrait. La citation, elle, garde la règle stricte.
+  const debutLigne = (s: Occurrence): number => {
+    const e = extraits.find(f => s.debut >= f.debut && s.fin <= f.fin)
+    return e && !datesDeFragment(e).some(d => d.debut >= s.fin) ? Math.max(s.fin, e.fin) : s.fin
+  }
   const ambigus = new Map<Fragment, string>()
   if (!especesDe(citation).length) {
     // L'espèce vient d'un extrait : il doit précéder la citation (jusqu'à sa fin si elle porte des dates, son début sinon).
@@ -190,7 +201,7 @@ function preuveComposee(page: string, citation: Fragment, extraits: Fragment[], 
       const [s] = especesDe(e)
       if (!s) continue
       if (s.debut > citation.debut) { ambigus.set(e, 'après la citation'); continue }
-      const code = autreEspece(page.slice(s.fin, borne), espece)
+      const code = autreEspece(page.slice(debutLigne(s), borne), espece)
       if (code) ambigus.set(e, `séparé de la citation par une autre espèce (${code})`)
     }
   }
@@ -204,7 +215,7 @@ function preuveComposee(page: string, citation: Fragment, extraits: Fragment[], 
   const uniques = (ds: DateSituee[]) => [...new Map(ds.map(d => [d.debut, d.iso])).values()]
   const occurrences = gardes.flatMap(especesDe)
   if (!occurrences.length) return { ambigus, dates: uniques(dates), ecartees: new Map(), renvois: renvois.map(v => vu(v)) }
-  const valide = (s: Occurrence, x: Occurrence) => x.debut >= s.fin && !autreEspece(page.slice(s.fin, x.fin), espece)
+  const valide = (s: Occurrence, x: Occurrence) => x.debut >= s.fin && !autreEspece(page.slice(Math.min(debutLigne(s), x.debut), x.fin), espece)
   // `occ` : l'occurrence qui valide le plus de dates et de renvois ; à égalité, la plus proche avant eux (la plus tardive).
   const portes: Occurrence[] = [...dates, ...renvois]
   const occ = occurrences.reduce((m, s) => {
@@ -305,7 +316,9 @@ export function verifierPreuves(lecture: LectureClaude, pages: PageTexte[], sais
       // Extrait inutile (Ruling R54) : ni espèce, ni date, ni mot de renvoi ; il ne prouve rien et n'est pas compté.
       if (extraitInutile(normaliser(extrait), saison)) { notes.push(`${prefixe}extrait « ${extrait} » sans espèce, date ni renvoi, ignoré`); continue }
       const ecart = Math.abs(e.debut - trouvee.debut)
-      if (ecart > DISTANCE_MAX_FRAGMENTS) { echouer('extraits_eloignes', `${prefixe}extrait « ${extrait} » trop éloigné de la citation (${ecart} caractères)`); continue }
+      // Titre d'espèce : l'extrait porte l'espèce, la citation non, et il la précède.
+      const titre = !!motif && motif.test(extrait) && !motif.test(citation) && e.debut < trouvee.debut
+      if (ecart > (titre ? DISTANCE_MAX_TITRE_ESPECE : DISTANCE_MAX_FRAGMENTS)) { echouer('extraits_eloignes', `${prefixe}extrait « ${extrait} » trop éloigné de la citation (${ecart} caractères)`); continue }
       retenus.push(fragment(extrait, e.debut))
     }
     // Citation seule à cheval sur plusieurs lignes de tableau (Ruling R61) : au moins deux espèces et plus de deux dates distinctes.
