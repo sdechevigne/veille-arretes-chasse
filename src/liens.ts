@@ -76,10 +76,13 @@ export function pagesRaaAVisiter(liens: Liens, now: Date): string[] {
   return out
 }
 
+/** Nom de fichier d'une URL, décodé (« AP%20chasse%202027-2028.pdf » → « AP chasse 2027-2028.pdf »). */
+export const nomFichier = (url: string): string => decoderSansErreur(dernierSegment(url))
+
 export function titreDocument(lien: Lien): string {
   let t = lien.texte.replace(/^t[ée]l[ée]charger\s+/i, '')
   t = t.replace(/\s+PDF\s*-\s*[\d,.]+\s*[KMG][bo]\s*-\s*\d{2}\/\d{2}\/\d{4}\s*$/i, '')
   t = t.replace(/\s*\(?PDF\)?\s*$/i, '')
-  if (!t) t = decoderSansErreur(dernierSegment(lien.url)).replace(/\.pdf$/i, '')
+  if (!t) t = nomFichier(lien.url).replace(/\.pdf$/i, '')
   return t.trim()
 }

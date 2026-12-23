@@ -1,9 +1,9 @@
 // Étage 1 : visite des sources, découverte des PDF, empreinte, archive, santé des sources.
-import { extraireLiens, pagesRaaAVisiter, titreDocument, type Lien } from './liens.ts'
+import { extraireLiens, nomFichier, pagesRaaAVisiter, titreDocument, type Lien } from './liens.ts'
 import { sha256 } from './empreinte.ts'
 import { cleArchive, type Archive } from './r2.ts'
 import { DoublonShaError, type Depot } from './db.ts'
-import { saisonCourante, saisonDepuisTexte } from './saison.ts'
+import { saisonDeCampagne, saisonDepuisTexte } from './saison.ts'
 import type { Source, Telechargeur, Telechargement } from './types.ts'
 
 export interface DepsCollecte { depot: Depot; archive: Archive; http: Telechargeur; now?: () => Date; log?: (ligne: string) => void }
@@ -121,7 +121,8 @@ export async function collecter(deps: DepsCollecte, o: OptionsCollecte = {}): Pr
     const sha = sha256(rep.octets)
     if ((await deps.depot.shaConnus([sha])).has(sha)) { stats.pdfIgnores++; urlsVues.add(lien.url); return }
     const titre = titreDocument(lien) // texte du lien, sinon nom de fichier de l'URL
-    const saison = saisonDepuisTexte(titre) ?? saisonCourante(now())
+    // Saison : celle du titre, sinon celle du nom de fichier, sinon la campagne en cours ; la lecture mécanique la corrige d'après l'en-tête de l'acte.
+    const saison = saisonDepuisTexte(titre) ?? saisonDepuisTexte(nomFichier(lien.url)) ?? saisonDeCampagne(now())
     const r2_key = cleArchive(saison, source.departement, sha, 'pdf')
     await deps.archive.deposer(r2_key, rep.octets, 'application/pdf')
     try {

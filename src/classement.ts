@@ -16,6 +16,9 @@ const RE_BLOC_SIGNE = new RegExp(DEBUT_SIGNATURE + String.raw`[^\d\n]{0,2}\d`, '
 // Le dispositif commence à la ligne « ARRÊTE » seule : un « signé » dans les visas (qui citent d'autres actes) ne compte pas.
 const RE_DISPOSITIF = /^[ \t]*arrete[ \t]*:?[ \t]*$/m
 
+const RE_ANNUEL = [/ouverture/, /cloture|fermeture/, /chasse/]
+const RE_PONCTUEL = /battue administrative|destruction|chasse particuliere|restriction|suspension|incendie|peste porcine|louveterie|tir de nuit|tirs? de defense|plan de chasse/
+
 export function classer(titre: string, texte: string): TypeDetecte {
   const t = sansAccents(`${titre}\n${tete(texte)}`).toLowerCase(); const tout = sansAccents(texte).toLowerCase()
   // Objet de l'acte = titre + lignes avant le premier « VU » : les visas citent d'autres arrêtés (« modifiant l'arrêté… », « animaux nuisibles »).
@@ -26,8 +29,12 @@ export function classer(titre: string, texte: string): TypeDetecte {
   if (/projet d'?arrete|consultation du public|participation du public/.test(objet) && !signe) return 'projet'
   if (/modifiant l'?arrete|portant modification|arrete modificatif|prolongation|prorogation/.test(objet)) return 'modificatif'
   if (/susceptibles d'?occasionner des degats|\besod\b|nuisibles/.test(objet)) return 'esod'
-  if (/ouverture/.test(t) && /cloture|fermeture/.test(t) && /chasse/.test(t)) return 'annuel'
-  if (/battue administrative|destruction|chasse particuliere|restriction|incendie|peste porcine|louveterie|tir de nuit|tirs? de defense/.test(t)) return 'ponctuel'
+  // L'objet décide d'abord : un acte ponctuel qui vise l'arrêté d'ouverture (« Vu l'arrêté relatif à l'ouverture et à la clôture… »)
+  // n'est pas l'arrêté annuel. Le reste de l'en-tête ne sert que si l'objet ne dit rien.
+  for (const zone of [objet, t]) {
+    if (RE_ANNUEL.every(re => re.test(zone))) return 'annuel'
+    if (RE_PONCTUEL.test(zone)) return 'ponctuel'
+  }
   return 'indetermine'
 }
 
@@ -55,13 +62,16 @@ export function extraireMetadonnees(texte: string): { numero_acte: string | null
   return { numero_acte: num ?? null, date_acte: signature }
 }
 
+const ARTICLE = String.raw`(?:de\s+la\s+|de\s+l'|de\s+|du\s+|des\s+|d')?`
 // Codes de tous les départements nommés dans l'en-tête (« Préfet de la Loire, Préfet du Rhône »), dans l'ordre d'apparition.
 export function departementsDuTexte(texte: string, noms: Record<string, string>): string[] {
   const t = sansAccents(tete(texte)).toLowerCase()
   const trouves: { code: string; pos: number }[] = []
   for (const [code, nom] of Object.entries(noms)) {
     const motif = sansAccents(nom).toLowerCase().replace(/[-\s]+/g, '[-\\s]+')
-    const re = new RegExp(`(prefet(?:ure)?\\s+(?:de\\s+la\\s+|de\\s+l'|de\\s+|du\\s+|des\\s+|d')?|departement\\s+(?:de\\s+la\\s+|de\\s+l'|de\\s+|du\\s+|des\\s+|d')?|^|\\n)${motif}(?![a-z-])`, 'm')
+    // « Préfet / Préfète / Préfecture de la Manche », « département de la Manche », ou le nom seul sur sa ligne (en-tête coupé par la mise en page).
+    // Un nom en début de ligne suivi d'autre chose (« Lot n° 3 », « Nord de la commune ») n'est pas un département.
+    const re = new RegExp(`(?:prefet(?:e|ure)?|departement)\\s+${ARTICLE}${motif}(?![a-z-])|^[ \\t]*${ARTICLE}${motif}[ \\t]*$`, 'm')
     const m = re.exec(t); if (m) trouves.push({ code, pos: m.index })
   }
   return trouves.sort((a, b) => a.pos - b.pos).map(x => x.code)

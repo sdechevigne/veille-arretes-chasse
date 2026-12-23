@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process'
 import type { Telechargeur, Telechargement } from './types.ts'
 
-export interface OptionsHttp { proxy?: string; delaiMinMs?: number; delaiMaxMs?: number; timeoutS?: number; tailleMaxOctets?: number; tentatives?: number }
+export interface OptionsHttp { proxy?: string; delaiMinMs?: number; delaiMaxMs?: number; timeoutS?: number; dureeMaxS?: number; tailleMaxOctets?: number; tentatives?: number }
 export type Exec = (args: string[]) => Promise<{ code: number; stdout: Buffer; stderr: string }>
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36'
@@ -32,7 +32,7 @@ const execCurl: Exec = (args) => new Promise((resolve) => {
 })
 
 export function creerTelechargeur(o: OptionsHttp = {}, exec: Exec = execCurl): Telechargeur {
-  const delaiMin = o.delaiMinMs ?? 3000, delaiMax = o.delaiMaxMs ?? 6000, timeoutS = o.timeoutS ?? 40
+  const delaiMin = o.delaiMinMs ?? 3000, delaiMax = o.delaiMaxMs ?? 6000, timeoutS = o.timeoutS ?? 40, dureeMaxS = o.dureeMaxS ?? 600
   const tailleMax = o.tailleMaxOctets ?? 50 * 1024 * 1024, tentatives = o.tentatives ?? 2
   const dernierAcces = new Map<string, number>()
 
@@ -45,7 +45,9 @@ export function creerTelechargeur(o: OptionsHttp = {}, exec: Exec = execCurl): T
   }
 
   async function unEssai(url: string): Promise<Telechargement> {
-    const args = ['-sS', '-L', '--proto', '=http,https', '--proto-redir', '=http,https', '--http1.1', '-4', '--max-time', String(timeoutS), '--max-filesize', String(tailleMax), '-A', UA, '-H', 'Accept-Language: fr-FR,fr;q=0.9', '-w', `${MARQUEUR}%{http_code} %{url_effective}`]
+    // -g : les crochets et accolades d'une URL (« doc[1].pdf ») sont des caractères, pas des plages à dérouler.
+    // Le délai borne la connexion et un débit durablement nul, pas la durée totale : un recueil de 40 Mo par une liaison lente doit aboutir.
+    const args = ['-sS', '-g', '-L', '--proto', '=http,https', '--proto-redir', '=http,https', '--http1.1', '-4', '--connect-timeout', String(timeoutS), '--speed-limit', '2000', '--speed-time', String(timeoutS), '--max-time', String(dureeMaxS), '--max-filesize', String(tailleMax), '-A', UA, '-H', 'Accept-Language: fr-FR,fr;q=0.9', '-w', `${MARQUEUR}%{http_code} %{url_effective}`]
     if (o.proxy) args.unshift('-x', o.proxy)
     args.push(url)
     const r = await exec(args)

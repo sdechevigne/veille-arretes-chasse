@@ -26,6 +26,12 @@ describe('classer', () => {
   it('prolongation / prorogation : modificatif', () => {
     expect(classer('', 'Arrêté portant prorogation de la période de chasse du sanglier')).toBe('modificatif')
   })
+  it('un acte ponctuel qui vise l’arrêté d’ouverture et de clôture n’est pas l’arrêté annuel', () => {
+    const visa = 'VU l’arrêté du 12 mai 2027 relatif à l’ouverture et à la clôture de la chasse pour la campagne 2027-2028\nARRÊTE\nArticle 1'
+    expect(classer('', `Arrêté portant suspension de la chasse en raison du risque d’incendie\n${visa}`)).toBe('ponctuel')
+    expect(classer('', `Arrêté fixant le plan de chasse du grand gibier\n${visa}`)).toBe('ponctuel')
+    expect(classer('', `Arrêté relatif à l’exercice de la chasse pour la campagne 2027-2028\nVU le code de l’environnement\nARRÊTE\nArticle 1 : ouverture générale le 12 septembre, clôture générale le 29 février`)).toBe('annuel')
+  })
   it('le mot chasse en passant ne fait pas un acte chasse', () => {
     expect(classer('', 'Arrêté portant interdiction de circulation ; sont exclus les véhicules de la fédération des chasseurs')).toBe('indetermine')
   })
@@ -54,6 +60,14 @@ describe('extraireMetadonnees', () => {
   })
 })
 describe('departementDuTexte + garde', () => {
+  it('« La préfète » est reconnue ; un nom de département en début de phrase ne l’est pas', () => {
+    const N = { '24': 'Dordogne', '19': 'Corrèze', '46': 'Lot', '59': 'Nord' }
+    expect(departementsDuTexte('LA PRÉFÈTE DE LA DORDOGNE\nVu l’avis du préfet de la Corrèze', N)).toEqual(['24', '19'])
+    expect(garde({ departementSource: '24', saisonAttendue: '2027-2028' }, 'LA PRÉFÈTE DE LA DORDOGNE\nVu l’avis du préfet de la Corrèze', N)).toEqual({ ok: true })
+    expect(departementsDuTexte('PRÉFÈTE DE LA DORDOGNE\nLot n° 3 : parcelles du massif\nNord de la commune', N)).toEqual(['24'])
+    expect(departementsDuTexte('PRÉFET\nDU NORD\nArrêté', N)).toEqual(['59'])
+    expect(departementsDuTexte('PRÉFECTURE\nLot\nArrêté', N)).toEqual(['46'])
+  })
   it('lit le département en tête', () => {
     expect(departementDuTexte(texte54, NOMS)).toBe('54'); expect(departementDuTexte(texte69, NOMS)).toBe('69')
     expect(departementDuTexte('PRÉFET\nDU NORD\nArrêté…', NOMS)).toBe('59')

@@ -17,7 +17,8 @@ describe('creerTelechargeur', () => {
     const r = await t.telecharger('https://www.manche.gouv.fr/a.pdf')
     expect(r.statut).toBe(200); expect(r.octets.toString()).toBe('%PDF-1.4'); expect(r.urlFinale).toBe('https://x/final')
     const a = appels[0]
-    expect(a).toEqual(expect.arrayContaining(['-x', PROXY, '--max-time', '40', '-L', '--http1.1']))
+    expect(a).toEqual(expect.arrayContaining(['-x', PROXY, '-g', '-L', '--http1.1']))
+    for (const [option, valeur] of [['--connect-timeout', '40'], ['--speed-time', '40'], ['--max-time', '600']]) expect(a[a.indexOf(option) + 1]).toBe(valeur)
     expect(a[a.indexOf('-A') + 1]).toMatch(/Mozilla/)
     expect(a).toContain('Accept-Language: fr-FR,fr;q=0.9')
   })

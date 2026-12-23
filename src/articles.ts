@@ -1,5 +1,6 @@
 // Découpage du texte d'un arrêté en articles (un article peut courir sur plusieurs pages). Module pur.
 import { compterDatesLarges } from './dates.ts'
+import { saisonsDepuisTexte } from './saison.ts'
 import type { Article, PageTexte } from './types.ts'
 
 const RE_ARTICLE = /^\s*article\s+(\d+|1er|premier)\b/i
@@ -44,3 +45,13 @@ export const decouperArticles = (pages: PageTexte[]): Article[] =>
 // Articles porteurs d'au moins une date (année facultative) ; l'en-tête (numero null) est toujours gardé.
 export const articlesDates = <T extends Article>(articles: T[]): T[] =>
   articles.filter(a => a.numero === null || compterDatesLarges(a.texte) > 0)
+
+/**
+ * Saisons que l'acte s'attribue : celles de son objet (ce qui précède le premier « Vu » ou « Considérant »), sinon celles de tout
+ * l'en-tête (avant l'article 1). Les visas citent souvent l'arrêté de la campagne précédente : ils ne comptent que si l'objet est muet.
+ */
+export function saisonsEntete(articles: Article[]): string[] {
+  const entete = articles.find(a => a.numero === null)?.texte ?? ''
+  const objet = saisonsDepuisTexte(entete.split(/^\s*(?:vu|consid[ée]rant)\b/im)[0])
+  return objet.length ? objet : saisonsDepuisTexte(entete)
+}

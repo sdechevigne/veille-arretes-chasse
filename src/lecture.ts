@@ -1,6 +1,7 @@
 // Étage 2 : lecture mécanique des documents a_extraire (texte, OCR ciblé, découpage, classement, garde).
 import { cleArchive, cleImagePage, type Archive } from './r2.ts'
-import type { Depot } from './db.ts'
+import { messageTentative, PREFIXE_ERREUR_MECANIQUE, TENTATIVES_MAX, tentativesLecture, type Depot, type DocumentEnBase } from './db.ts'
+import { decouperArticles, saisonsEntete } from './articles.ts'
 import { lirePage, qualiteDocument, type OutilsPdf } from './pdf.ts'
 import { lireSommaire, decouperParEntetes, actesChasse, pagesAOcr, type Acte } from './recueil.ts'
 import { classer, extraireMetadonnees, garde } from './classement.ts'
@@ -19,6 +20,17 @@ const MS_PAR_PAGE = 8000 // estimation prudente (OCR) du temps de lecture d'une 
 // Titre « nu » de sommaire (« Arrêté DDT-SEN-2026-45 ») : une fois retirés arrêté, n°, préfectoral, chiffres, tirets et slashs, il ne dit plus rien de l'objet.
 const titreNu = (titre: string) => titre.replace(/arr[êe]t[ée]|n\s*°|pr[ée]fectoral/gi, '').replace(/[\d/-]/g, '').replace(/\s+/g, ' ').trim().length < 12
 const croissant = (a: number, b: number) => a - b
+/** Document que la lecture mécanique ne saura jamais traiter seule (le rejouer ne change rien) : il attend une main humaine. */
+class HorsGabarit extends Error {}
+const anneeDebut = (saison: string) => +saison.slice(0, 4)
+/**
+ * Saison de l'acte : celle de son en-tête quand il n'en cite qu'une, à un an au plus de celle donnée à la découverte
+ * (titre du lien ou date du jour, souvent fausse pour un recueil publié au printemps). Sinon la saison de découverte est gardée.
+ */
+export function saisonDeLActe(pages: PageTexte[], saisonDecouverte: string): string {
+  const lues = saisonsEntete(decouperArticles(pages))
+  return lues.length === 1 && Math.abs(anneeDebut(lues[0]) - anneeDebut(saisonDecouverte)) <= 1 ? lues[0] : saisonDecouverte
+}
 
 export async function lireMecaniquement(deps: DepsLecture, o: OptionsLecture = {}): Promise<StatsLecture> {
   const log = deps.log ?? (() => {}); const now = deps.now ?? (() => new Date()); const pagesMax = o.pagesMaxParDocument ?? PAGES_MAX_PAR_DOCUMENT; const stats: StatsLecture = { traites: 0, aLire: 0, ignores: 0, erreurs: 0, pagesOcr: 0, arretPrecoce: false }
@@ -37,7 +49,7 @@ export async function lireMecaniquement(deps: DepsLecture, o: OptionsLecture = {
       const lues = new Map<number, PageTexte>()
       const lire = async (n: number) => { if (!lues.has(n)) { const p = await lirePage(deps.outils, chemin, n); if (p.source === 'ocr') stats.pagesOcr++; lues.set(n, p) } return lues.get(n)! }
       let actes: Acte[] | undefined; let retenues: number[]; let motifVide = 'document sans page'
-      // Panne d'outil (pdftotext / tesseract) ≠ document sans intérêt : plus de la moitié de pages en erreur → erreur rejouable, jamais un « ignore » silencieux.
+      // Panne d'outil (pdftotext / tesseract) ≠ document sans intérêt : plus de la moitié de pages en erreur → échec rejoué (consignerEchec), jamais un « ignore » silencieux.
       const verifierLecture = () => {
         const pages = [...lues.values()]; const enErreur = pages.filter(p => p.source === 'erreur')
         if (pages.length && enErreur.length > pages.length / 2) throw new Error(`lecture impossible : ${enErreur[0].erreur}`)
@@ -62,7 +74,7 @@ export async function lireMecaniquement(deps: DepsLecture, o: OptionsLecture = {
           retenues = pagesAOcr(actes, nbPages)
           motifVide = `recueil : aucun acte de chasse repéré (${actes.length} actes au sommaire)`
         } else {
-          if (nbPages > pagesMax) throw new Error(`document trop long : ${nbPages} pages`)
+          if (nbPages > pagesMax) throw new HorsGabarit(`document trop long : ${nbPages} pages`)
           for (const n of pagesAOcr(null, nbPages)) await lire(n)
           const pagesEchantillon = [...lues.values()].sort((a, b) => a.n - b.n)
           // Le dernier acte court jusqu'à la fin du document (l'échantillon ne couvre pas toutes les pages).
@@ -71,7 +83,7 @@ export async function lireMecaniquement(deps: DepsLecture, o: OptionsLecture = {
           motifVide = 'échantillon sans acte de chasse'
         }
         retenues = [...new Set(retenues)].sort(croissant)
-        if (retenues.length > pagesMax) throw new Error(`document trop long : ${retenues.length} pages à lire`)
+        if (retenues.length > pagesMax) throw new HorsGabarit(`document trop long : ${retenues.length} pages à lire`)
         for (const n of retenues) await lire(n)
         verifierLecture()
       }
@@ -85,20 +97,33 @@ export async function lireMecaniquement(deps: DepsLecture, o: OptionsLecture = {
       const type = classer(titre, texte)
       if (type === 'hors_sujet') { await deps.depot.majLecture(doc.id, { type_detecte: 'hors_sujet', numero_acte: null, date_acte: null, objet: null, qualite_texte: qualiteDocument(pagesRetenues), pages_retenues: retenues, statut: 'ignore', motif_ignore: 'hors sujet (pas de lexique chasse)', texte_r2_key: null }); stats.ignores++; continue }
       const meta = extraireMetadonnees(texte)
-      const texte_r2_key = cleArchive(doc.saison, doc.departement, doc.sha256, 'texte.json')
+      // La saison se fixe ici, avant toute clé d'archive du texte et des images : les étapes suivantes relisent `doc.saison`.
+      const saison = saisonDeLActe(pagesRetenues, doc.saison)
+      if (saison !== doc.saison) log(`${doc.departement} saison corrigée : ${doc.saison} → ${saison} (en-tête de l'acte)`)
+      const texte_r2_key = cleArchive(saison, doc.departement, doc.sha256, 'texte.json')
       await deps.archive.deposer(texte_r2_key, Buffer.from(JSON.stringify({ sha256: doc.sha256, pages: pagesRetenues, actes, pagesRetenues: retenues })), 'application/json')
       // Images des pages scannées (OCR / OCR en échec) : la relecture C1 les lit dans R2, la machine de lecture Claude n'a pas poppler. Jamais bloquant.
       for (const p of pagesRetenues.filter(p => p.source !== 'native')) {
-        try { await deps.archive.deposer(cleImagePage(doc.saison, doc.departement, doc.sha256, p.n), await deps.outils.imagePage(chemin, p.n), 'image/png') }
+        try { await deps.archive.deposer(cleImagePage(saison, doc.departement, doc.sha256, p.n), await deps.outils.imagePage(chemin, p.n), 'image/png') }
         catch (e) { log(`${doc.departement} image page ${p.n} impossible : ${(e as Error).message}`) }
       }
-      await deps.depot.majLecture(doc.id, { type_detecte: type, numero_acte: meta.numero_acte, date_acte: meta.date_acte, objet: null, qualite_texte: qualiteDocument(pagesRetenues), pages_retenues: retenues, statut: 'a_lire', texte_r2_key })
+      await deps.depot.majLecture(doc.id, { type_detecte: type, numero_acte: meta.numero_acte, date_acte: meta.date_acte, objet: null, qualite_texte: qualiteDocument(pagesRetenues), pages_retenues: retenues, statut: 'a_lire', texte_r2_key, ...(saison !== doc.saison ? { saison } : {}) })
       stats.aLire++; log(`${doc.departement} ${type} : ${titre} (${retenues.length} p.)`)
     } catch (e) {
       stats.erreurs++
-      try { await deps.depot.marquerErreur(doc.id, (e as Error).message) } catch (e2) { log(`${doc.departement} : marquerErreur a échoué (${(e2 as Error).message}) après « ${(e as Error).message} »`) }
+      try { await consignerEchec(doc, e as Error) } catch (e2) { log(`${doc.departement} : marquerErreur a échoué (${(e2 as Error).message}) après « ${(e as Error).message} »`) }
     }
     finally { temp?.liberer() }
   }
   return stats
+
+  // Échec d'un document : hors gabarit → `en_attente` (visible de l'administrateur) ; panne (archive, outil PDF, OCR) → il reste
+  // `a_extraire` et sera relu au prochain passage, puis passe en `erreur` à la troisième tentative.
+  async function consignerEchec(doc: DocumentEnBase, e: Error) {
+    if (e instanceof HorsGabarit) return deps.depot.majStatut(doc.id, 'en_attente', `${PREFIXE_ERREUR_MECANIQUE} ${e.message}`)
+    const tentative = tentativesLecture(doc.erreur, PREFIXE_ERREUR_MECANIQUE) + 1
+    const message = messageTentative(PREFIXE_ERREUR_MECANIQUE, e.message, tentative)
+    if (tentative < TENTATIVES_MAX) return deps.depot.majStatut(doc.id, 'a_extraire', message)
+    return deps.depot.marquerErreur(doc.id, message)
+  }
 }

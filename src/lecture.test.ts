@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { lireMecaniquement } from './lecture.ts'
+import { lireMecaniquement, saisonDeLActe } from './lecture.ts'
 import { creerDepotMemoire } from './db.ts'
 import { creerArchiveMemoire, cleImagePage } from './r2.ts'
 import type { OutilsPdf } from './pdf.ts'
@@ -48,6 +48,25 @@ describe('lireMecaniquement', () => {
     expect(outils.ocr).toEqual([1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19])
     expect(doc.pages_retenues).toEqual([10, 11, 12, 13, 14, 15, 16, 17, 18, 19]); expect(doc.type_detecte).toBe('annuel'); expect(doc.statut_traitement).toBe('a_lire')
   })
+  it('saison : l’en-tête de l’acte corrige celle de la découverte, avant les clés d’archive', async () => {
+    const depot = creerDepotMemoire(); const archive = creerArchiveMemoire()
+    const sha = 'b'.repeat(64); const r2_key = `arretes/2026-2027/54/${sha}.pdf`; archive.objets.set(r2_key, Buffer.from('%PDF-'))
+    // Recueil publié en mars 2027, titre sans saison : rangé à tort en 2026-2027 à la découverte.
+    await depot.creerDocument({ departement: '54', saison: '2026-2027', source_id: null, url: 'https://x/raa.pdf', titre: 'RAA n° 12', sha256: sha, r2_key, taille_octets: 5 })
+    const pages = [`PRÉFET DE MEURTHE-ET-MOSELLE\nARRÊTÉ relatif à l’ouverture et à la clôture de la chasse pour la campagne 2027-2028\nVU l’arrêté du 12 mai 2026 pour la campagne 2026-2027 ${long('vu')}`, `Article 1 : sanglier du 1er juin 2027 au 29 février 2028 ${long('x')}`]
+    await lireMecaniquement({ depot, archive, outils: outilsFactices(pages, false), noms: NOMS, fichierTemp })
+    const doc = depot.etat.documents[0] as any
+    expect(doc.saison).toBe('2027-2028'); expect(doc.statut_traitement).toBe('a_lire')
+    expect(doc.texte_r2_key).toBe(`arretes/2027-2028/54/${sha}.texte.json`)
+    expect(archive.objets.has(cleImagePage('2027-2028', '54', sha, 1))).toBe(true); expect(archive.objets.has(cleImagePage('2026-2027', '54', sha, 1))).toBe(false)
+  })
+  it('saison : en-tête sans saison, à deux saisons ou trop éloignée → celle de la découverte est gardée', () => {
+    const page = (texte: string) => [{ n: 1, source: 'native' as const, texte, nbDates: 0, nbEspeces: 0 }]
+    expect(saisonDeLActe(page('ARRÊTÉ relatif à la chasse\nArticle 1 : campagne 2027-2028'), '2026-2027')).toBe('2026-2027')
+    expect(saisonDeLActe(page('ARRÊTÉ modifiant les campagnes 2026-2027 et 2027-2028\nArticle 1'), '2026-2027')).toBe('2026-2027')
+    expect(saisonDeLActe(page('ARRÊTÉ campagne 2023-2024\nArticle 1'), '2026-2027')).toBe('2026-2027')
+    expect(saisonDeLActe(page('ARRÊTÉ campagne 2027-2028\nArticle 1'), '2026-2027')).toBe('2027-2028')
+  })
   it('exception outil → erreur, le suivant continue', async () => {
     const depot = creerDepotMemoire(); const archive = creerArchiveMemoire()
     for (const s of ['d', 'e']) { const k = `arretes/2026-2027/54/${s.repeat(64)}.pdf`; archive.objets.set(k, Buffer.from('%PDF-')); await depot.creerDocument({ departement: '54', saison: '2026-2027', source_id: null, url: `https://x/${s}.pdf`, titre: 'AP', sha256: s.repeat(64), r2_key: k, taille_octets: 5 }) }
@@ -56,18 +75,36 @@ describe('lireMecaniquement', () => {
     const stats = await lireMecaniquement({ depot, archive, outils, noms: NOMS, fichierTemp })
     expect(stats.erreurs).toBe(1); expect(stats.aLire).toBe(1); expect((depot.etat.documents[0] as any).erreur).toMatch(/pdfinfo/)
   })
-  it('panne d’outil (toutes les pages en erreur) → erreur rejouable, pas ignore', async () => {
+  it('panne d’outil (toutes les pages en erreur) → rejouée trois fois, jamais ignorée', async () => {
     const depot = creerDepotMemoire(); const archive = creerArchiveMemoire()
     const k = `arretes/2026-2027/54/${'f'.repeat(64)}.pdf`; archive.objets.set(k, Buffer.from('%PDF-'))
     await depot.creerDocument({ departement: '54', saison: '2026-2027', source_id: null, url: 'https://x/f.pdf', titre: 'AP', sha256: 'f'.repeat(64), r2_key: k, taille_octets: 5 })
     const outils: OutilsPdf = { async nbPages() { return 3 }, async texteNatif() { throw new Error('pdftotext introuvable') }, async ocrPage() { throw new Error('tesseract introuvable') }, async imagePage() { return Buffer.alloc(0) } }
     const stats = await lireMecaniquement({ depot, archive, outils, noms: NOMS, fichierTemp })
     const doc = depot.etat.documents[0] as any
-    expect(stats.erreurs).toBe(1); expect(doc.statut_traitement).toBe('erreur'); expect(doc.erreur).toMatch(/lecture impossible.*(tesseract|pdftotext)/)
+    expect(stats.erreurs).toBe(1); expect(doc.statut_traitement).toBe('a_extraire'); expect(doc.erreur).toMatch(/lecture mécanique : lecture impossible.*(tesseract|pdftotext).*\(tentative 1\)$/)
+    // Rejoué aux passages suivants ; à la troisième tentative, erreur définitive.
+    await lireMecaniquement({ depot, archive, outils, noms: NOMS, fichierTemp })
+    expect(doc.statut_traitement).toBe('a_extraire'); expect(doc.erreur).toMatch(/\(tentative 2\)$/)
+    await lireMecaniquement({ depot, archive, outils, noms: NOMS, fichierTemp })
+    expect(doc.statut_traitement).toBe('erreur'); expect(doc.erreur).toMatch(/\(tentative 3\)$/)
   })
-  it('1200 pages sans sommaire → document trop long, aucun OCR', async () => {
+  it('panne passagère : le document est relu au passage suivant et aboutit', async () => {
+    const depot = creerDepotMemoire(); const archive = creerArchiveMemoire()
+    const k = `arretes/2026-2027/54/${'9'.repeat(64)}.pdf`; archive.objets.set(k, Buffer.from('%PDF-'))
+    await depot.creerDocument({ departement: '54', saison: '2026-2027', source_id: null, url: 'https://x/9.pdf', titre: 'AP', sha256: '9'.repeat(64), r2_key: k, taille_octets: 5 })
+    let enPanne = true
+    const outils: OutilsPdf = { async nbPages() { if (enPanne) throw new Error('archive injoignable'); return 1 }, async texteNatif() { return `PRÉFET DE MEURTHE-ET-MOSELLE arrêté ouverture clôture chasse 2026-2027 ${long('vv')}` }, async ocrPage() { return '' }, async imagePage() { return Buffer.alloc(0) } }
+    await lireMecaniquement({ depot, archive, outils, noms: NOMS, fichierTemp })
+    const doc = depot.etat.documents[0] as any
+    expect(doc.statut_traitement).toBe('a_extraire')
+    enPanne = false
+    const stats = await lireMecaniquement({ depot, archive, outils, noms: NOMS, fichierTemp })
+    expect(stats.aLire).toBe(1); expect(doc.statut_traitement).toBe('a_lire'); expect(doc.erreur).toBeNull()
+  })
+  it('1200 pages sans sommaire → document trop long : en attente d’une main humaine, aucun OCR', async () => {
     const { doc, stats, outils } = await docTest(Array.from({ length: 1200 }, (_, i) => `page ${i + 1} ${long('texte')}`))
-    expect(stats.erreurs).toBe(1); expect(doc.statut_traitement).toBe('erreur'); expect(doc.erreur).toMatch(/document trop long : 1200 pages/); expect(outils.ocr).toEqual([])
+    expect(stats.erreurs).toBe(1); expect(doc.statut_traitement).toBe('en_attente'); expect(doc.erreur).toMatch(/document trop long : 1200 pages/); expect(outils.ocr).toEqual([])
   })
   it('sommaire : acte à titre nu retenu si sa 1re page parle de chasse ; actes écartés journalisés', async () => {
     const pages = Array.from({ length: 40 }, (_, i) => `page ${i + 1} ${long('texte')}`)
@@ -88,10 +125,10 @@ describe('lireMecaniquement', () => {
     const { doc, stats } = await docTest(pages, true, '50')
     expect(stats.ignores).toBe(1); expect(doc.statut_traitement).toBe('ignore'); expect(doc.erreur).toMatch(/recueil : aucun acte de chasse repéré \(3 actes au sommaire\)/)
   })
-  it('échec de marquerErreur : la boucle continue et l’erreur est comptée', async () => {
+  it('échec de la consignation de l’erreur : la boucle continue et l’erreur est comptée', async () => {
     const depot = creerDepotMemoire(); const archive = creerArchiveMemoire()
     for (const c of ['1', '2']) { const k = `arretes/2026-2027/54/${c.repeat(64)}.pdf`; archive.objets.set(k, Buffer.from('%PDF-')); await depot.creerDocument({ departement: '54', saison: '2026-2027', source_id: null, url: `https://x/${c}.pdf`, titre: 'AP', sha256: c.repeat(64), r2_key: k, taille_octets: 5 }) }
-    depot.marquerErreur = async () => { throw new Error('base injoignable') }
+    depot.majStatut = async () => { throw new Error('base injoignable') }
     const outils: OutilsPdf = { async nbPages() { throw new Error('pdfinfo cassé') }, async texteNatif() { return '' }, async ocrPage() { return '' }, async imagePage() { return Buffer.alloc(0) } }
     const journal: string[] = []
     const stats = await lireMecaniquement({ depot, archive, outils, noms: NOMS, fichierTemp, log: l => journal.push(l) })

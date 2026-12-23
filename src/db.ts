@@ -21,7 +21,8 @@ export interface Depot {
   urlsVuesDepuis(jours: number): Promise<Set<string>>
   creerDocument(d: DocumentDecouvert): Promise<string>
   documentsParStatut(statut: StatutTraitement, limite: number): Promise<DocumentEnBase[]>
-  majLecture(id: string, l: LectureMecanique & { texte_r2_key: string | null }): Promise<void>
+  /** `saison` : posée seulement quand l'en-tête de l'acte contredit la saison donnée à la découverte. */
+  majLecture(id: string, l: LectureMecanique & { texte_r2_key: string | null; saison?: string }): Promise<void>
   marquerErreur(id: string, message: string): Promise<void>
   /** Documents à lire par Claude : `a_lire` (ordre de découverte), puis erreurs de lecture Claude rejouables (> 24 h, < 3 tentatives).
    *  `departements` (non vide) restreint la file avant la limite. */
@@ -46,11 +47,12 @@ export class DoublonShaError extends Error {
 const TAILLE_PAGE = 1000 // plafond de lignes par requête PostgREST
 const TAILLE_LOT_IN = 100 // taille max d'une liste .in() (limite d'URL)
 export const PREFIXE_ERREUR_LECTURE = 'lecture claude :'
-const TENTATIVES_MAX = 3
+export const PREFIXE_ERREUR_MECANIQUE = 'lecture mécanique :'
+export const TENTATIVES_MAX = 3
 const DELAI_REJEU_MS = 24 * 3600e3
-/** Nombre de tentatives de lecture Claude déjà faites, lu dans le message d'erreur (`… (tentative N)`). */
-export function tentativesLecture(erreur: string | null | undefined): number {
-  if (!erreur?.startsWith(PREFIXE_ERREUR_LECTURE)) return 0
+/** Nombre de tentatives déjà faites pour une étape (préfixe du message), lu dans le message d'erreur (`… (tentative N)`). */
+export function tentativesLecture(erreur: string | null | undefined, prefixe: string = PREFIXE_ERREUR_LECTURE): number {
+  if (!erreur?.startsWith(prefixe)) return 0
   const m = /\(tentative (\d+)\)$/.exec(erreur)
   return m ? Number(m[1]) : 1
 }
@@ -61,6 +63,11 @@ const COLONNES_PERIODE = 'id, espece_code, sous_type, date_ouverture, date_ferme
 export const DECISIONS_PROJET_FIABLES = ['publie', 'publie_note', 'valide_humain', 'corrige_humain'] as const
 /** Longueur maximale du motif enregistré dans `arretes_documents.erreur`. */
 export const ERREUR_MAX = 2000
+/** Message d'erreur d'une étape, avec son numéro de tentative en suffixe (relu par `tentativesLecture`). */
+export function messageTentative(prefixe: string, message: string, tentative: number): string {
+  const suffixe = ` (tentative ${tentative})`
+  return `${prefixe} ${message}`.slice(0, ERREUR_MAX - suffixe.length) + suffixe
+}
 
 const STATUT_SANTE = /^(ok|http_[0-9]{3}|aucun_pdf|structure_changee|erreur_reseau)$/ // miroir de la CHECK en base
 
@@ -110,7 +117,7 @@ export function creerDepotSupabase(url: string, serviceRoleKey: string): Depot {
       lancer('creerDocument', error); return data.id
     },
     async documentsParStatut(statut, limite) { const { data, error } = await sb.from('arretes_documents').select('*').eq('statut_traitement', statut).order('decouvert_le').limit(limite); lancer('documentsParStatut', error); return data ?? [] },
-    async majLecture(id, l) { const { error } = await sb.from('arretes_documents').update({ type_detecte: l.type_detecte, numero_acte: l.numero_acte, date_acte: l.date_acte, objet: l.objet, qualite_texte: l.qualite_texte, pages_retenues: l.pages_retenues, texte_r2_key: l.texte_r2_key, statut_traitement: l.statut, erreur: l.motif_ignore?.slice(0, ERREUR_MAX) ?? null }).eq('id', id); lancer('majLecture', error) },
+    async majLecture(id, l) { const { error } = await sb.from('arretes_documents').update({ type_detecte: l.type_detecte, numero_acte: l.numero_acte, date_acte: l.date_acte, objet: l.objet, qualite_texte: l.qualite_texte, pages_retenues: l.pages_retenues, texte_r2_key: l.texte_r2_key, statut_traitement: l.statut, erreur: l.motif_ignore?.slice(0, ERREUR_MAX) ?? null, ...(l.saison ? { saison: l.saison } : {}) }).eq('id', id); lancer('majLecture', error) },
     async marquerErreur(id, message) { const { error } = await sb.from('arretes_documents').update({ statut_traitement: 'erreur', erreur: message.slice(0, ERREUR_MAX) }).eq('id', id); lancer('marquerErreur', error) },
     async documentsALire(limite, maintenant = new Date(), departements) {
       const filtrer = (q: any) => departements?.length ? q.in('departement', departements) : q
@@ -163,7 +170,7 @@ export function creerDepotMemoire(): Depot & { etat: EtatMemoire } {
     async urlsVuesDepuis(jours) { const depuis = Date.now() - jours * 86400e3; return new Set(etat.documents.filter(d => Date.parse(d.decouvert_le) >= depuis).map(d => d.url)) },
     async creerDocument(d) { if (etat.documents.some(x => x.sha256 === d.sha256)) throw new DoublonShaError(d.sha256); const id = `doc-${++seq}`; etat.documents.push({ ...d, id, statut_traitement: 'a_extraire', decouvert_le: new Date().toISOString(), type_detecte: null, qualite_texte: null, texte_r2_key: null, erreur: null }); return id },
     async documentsParStatut(statut, limite) { return etat.documents.filter(d => d.statut_traitement === statut).slice(0, limite) },
-    async majLecture(id, l) { const d = etat.documents.find(d => d.id === id)!; Object.assign(d, { type_detecte: l.type_detecte, numero_acte: l.numero_acte, date_acte: l.date_acte, objet: l.objet, qualite_texte: l.qualite_texte, pages_retenues: l.pages_retenues, texte_r2_key: l.texte_r2_key, statut_traitement: l.statut, erreur: l.motif_ignore?.slice(0, ERREUR_MAX) ?? null }) },
+    async majLecture(id, l) { const d = etat.documents.find(d => d.id === id)!; Object.assign(d, { type_detecte: l.type_detecte, numero_acte: l.numero_acte, date_acte: l.date_acte, objet: l.objet, qualite_texte: l.qualite_texte, pages_retenues: l.pages_retenues, texte_r2_key: l.texte_r2_key, statut_traitement: l.statut, erreur: l.motif_ignore?.slice(0, ERREUR_MAX) ?? null, ...(l.saison ? { saison: l.saison } : {}) }) },
     async marquerErreur(id, message) { const d = etat.documents.find(d => d.id === id)!; d.statut_traitement = 'erreur'; d.erreur = message.slice(0, ERREUR_MAX) },
     async documentsALire(limite, maintenant = new Date(), departements) {
       const retenu = (d: DocumentEnBase) => !departements?.length || departements.includes(d.departement)

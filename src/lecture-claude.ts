@@ -1,13 +1,12 @@
 // Étage 3 : lecture par Claude des documents a_lire (dossier minimal, preuves C1, consolidation) et soumission à la RPC,
 // qui contrôle (C2-C6) et décide. Raccourcis : indéterminé (aucun appel), ponctuel (objet seul), projet → signé identique.
 import type { Archive } from './r2.ts'
-import { ERREUR_MAX, PREFIXE_ERREUR_LECTURE, tentativesLecture, type Depot, type DocumentEnBase, type VersionPubliee } from './db.ts'
+import { messageTentative, PREFIXE_ERREUR_LECTURE, tentativesLecture, type Depot, type DocumentEnBase, type VersionPubliee } from './db.ts'
 import type { Lecteur, RequeteLecture, UsageClaude } from './lecteur.ts'
-import { decouperArticles } from './articles.ts'
+import { decouperArticles, saisonsEntete } from './articles.ts'
 import { construireDossier } from './dossier.ts'
 import { comparerProjetSigne } from './projet.ts'
 import { validerVocabulaire, type PeriodePayload } from './payload.ts'
-import { saisonsDepuisTexte } from './saison.ts'
 import { consoliderPeriodes, deptDetecte, payloadDe, zonesNonReprises, type ModeLecture } from './consolidation.ts'
 import { controlerC1, enPanne, panne, type Lu } from './controle-c1.ts'
 import { ImageAbsente, pagesSansImage } from './images-pages.ts'
@@ -85,8 +84,7 @@ export const totalTokens = (u: UsageClaude): number => u.input + u.output + u.ca
 /** Motif d'erreur de lecture Claude : le corps est tronqué AVANT le compteur, qui survit donc toujours à la limite de la colonne
  *  (sans lui, le compteur repartirait à 1 et le document serait relu indéfiniment). */
 export function messageErreur(message: string, tentative: number): string {
-  const suffixe = ` (tentative ${tentative})`
-  return `${PREFIXE_ERREUR_LECTURE} ${message}`.slice(0, ERREUR_MAX - suffixe.length) + suffixe
+  return messageTentative(PREFIXE_ERREUR_LECTURE, message, tentative)
 }
 
 async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats: StatsLectureClaude, log: (l: string) => void): Promise<ResultatSoumission | null> {
@@ -103,7 +101,7 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
   const notes: string[] = []
 
   // Saison : celle de l'en-tête doit être celle du document (sinon refus explicite, rejouable après correction).
-  const saisons = saisonsDepuisTexte(articles.find(a => a.numero === null)?.texte ?? '')
+  const saisons = saisonsEntete(articles)
   if (saisons.length === 1 && saisons[0] !== saison) throw new Error(`saison lue ${saisons[0]} ≠ saison du document ${saison}`)
   if (saisons.length !== 1) notes.push(`${saisons.length ? `plusieurs saisons dans l'en-tête (${saisons.join(', ')})` : "aucune saison dans l'en-tête"} : saison du document retenue`)
 
