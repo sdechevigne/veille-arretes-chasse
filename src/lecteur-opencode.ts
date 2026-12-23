@@ -7,10 +7,11 @@ import { DELAI_LECTURE_MS, schemaSansMeta, validerSortie } from './lecteur.ts'
 import type { Lecteur, ReponseLecture, RequeteLecture } from './lecteur.ts'
 import type { LectureClaude } from './types.ts'
 
+/** Modèles par défaut ; remplaçables sans toucher au code par VEILLE_MODELE_SONNET / VEILLE_MODELE_OPUS (un modèle finit toujours par être retiré). */
 export const MODELES_OPENCODE = { sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' } as const
 // `trancheAttenteMs` : durée maximale d'une attente bloquante (POST …/wait) avant de relire les messages, pour repérer
 // une limite d'usage pendant les nouvelles tentatives d'opencode sans attendre la fin du délai de lecture.
-export interface ConfigOpencode { url: string; motDePasse?: string; trancheAttenteMs?: number }
+export interface ConfigOpencode { url: string; motDePasse?: string; trancheAttenteMs?: number; modeles?: Partial<Record<'sonnet' | 'opus', string>> }
 
 const COURT = 500
 const abreger = (t: string) => (t.length > COURT ? `${t.slice(0, COURT)}…` : t)
@@ -60,6 +61,7 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, r
 })
 
 export function creerLecteurOpencode(cfg: ConfigOpencode, fetchImpl: typeof fetch = fetch): Lecteur {
+  const modeles = { sonnet: cfg.modeles?.sonnet ?? MODELES_OPENCODE.sonnet, opus: cfg.modeles?.opus ?? MODELES_OPENCODE.opus }
   const base = cfg.url.replace(/\/+$/, '')
   const tranche = cfg.trancheAttenteMs ?? TRANCHE_ATTENTE_MS
   const entetes: Record<string, string> = { 'content-type': 'application/json' }
@@ -85,7 +87,7 @@ export function creerLecteurOpencode(cfg: ConfigOpencode, fetchImpl: typeof fetc
       let auRepos = true
       let etape = 'création de session'
       try {
-        const s = await appeler('/api/session', { method: 'POST', body: JSON.stringify({ title: 'veille-arretes', agent: 'lecteur', model: { providerID: 'anthropic', id: MODELES_OPENCODE[req.modele] }, permissions: [{ action: '*', resource: '*', effect: 'deny' }] }), signal: AbortSignal.timeout(DELAI_SESSION_MS) })
+        const s = await appeler('/api/session', { method: 'POST', body: JSON.stringify({ title: 'veille-arretes', agent: 'lecteur', model: { providerID: 'anthropic', id: modeles[req.modele] }, permissions: [{ action: '*', resource: '*', effect: 'deny' }] }), signal: AbortSignal.timeout(DELAI_SESSION_MS) })
         if (!s.ok) return echec('cli', `création de session : HTTP ${s.status} ${await s.text()}`)
         session = (await s.json() as { data: { id: string } }).data.id
         etape = 'pose de la consigne'
@@ -145,7 +147,7 @@ export function creerLecteurOpencode(cfg: ConfigOpencode, fetchImpl: typeof fetc
             usage.cache_creation += t.cache?.write ?? 0; usage.cache_read += t.cache?.read ?? 0
           }
           const texte = (derniere.content ?? []).filter(p => p.type === 'text').map(p => p.text ?? '').join('\n')
-          const modele = typeof derniere.model?.id === 'string' ? derniere.model.id : MODELES_OPENCODE[req.modele]
+          const modele = typeof derniere.model?.id === 'string' ? derniere.model.id : modeles[req.modele]
           let sortie: unknown
           try { sortie = extraireJson(texte) } catch (e: any) { return { modele, usage, invalide: `réponse non JSON : ${e?.message ?? e}` } }
           const invalide = validerSortie(req.schema, sortie)

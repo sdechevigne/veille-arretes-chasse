@@ -124,16 +124,14 @@ async function dossier(env: Env) {
   const type = doc.type_detecte
   if (!estLisible(type)) throw new Error(`type ${type ?? 'absent'} : aucune lecture Claude pour ce document`)
   if (!doc.texte_r2_key) throw new Error('texte extrait absent : aucune lecture Claude pour ce document')
-  const notes: string[] = []
   const p = await preparerDossier({ depot: creerDepotSupabase(env.supabaseUrl, env.serviceRoleKey), archive: creerArchiveR2(env.r2), noms: await nomsDepartements(sb) },
-    { ...doc, type_detecte: type, texte_r2_key: doc.texte_r2_key }, notes)
+    { ...doc, type_detecte: type, texte_r2_key: doc.texte_r2_key })
   const d = p.dossier
   const entete = [
     `# document ${doc.id} — ${doc.departement} ${doc.saison} — ${type} (statut ${doc.statut_traitement})`,
     `# mode : ${p.mode}`,
     `# estimation : ${d.estimationTokens} tokens (limite ${TOKENS_MAX}${d.estimationTokens > TOKENS_MAX ? ' : DÉPASSÉE, le document serait refusé' : ''})`,
     `# pages incluses : ${d.pagesIncluses.join(', ') || '-'}${d.sansArticles ? ' (sans article numéroté : texte entier)' : ''}`,
-    ...notes.map(n => `# note : ${n}`),
   ]
   console.log(`${entete.join('\n')}\n---\n${d.texte}`)
 }

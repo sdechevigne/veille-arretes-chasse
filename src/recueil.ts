@@ -4,12 +4,15 @@ import type { PageTexte } from './types.ts'
 
 export interface Acte { titre: string; pageDebut: number; pageFin: number; chasse: boolean }
 // Ligne de sommaire : titre, séparateur (points de suite, espaces, tirets…) puis numéro de page en fin de ligne.
-const RE_LIGNE_SOMMAIRE = /^(.+?)[\s.…_-]+(\d{1,3})\s*$/
+// Le séparateur contient au moins une espace ou un point : « Arrêté n° DDT-SEN-2027-120 » n'est pas la page 120.
+const RE_LIGNE_SOMMAIRE = /^(.+?)[_-]*[\s.…][\s.…_-]*(\d{1,3})\s*$/
+// Suite d'un titre coupé : la ligne commence en minuscule ou par une année (« 2027-2028 dans le département… »).
+const RE_SUITE_DE_TITRE = /^(?:\p{Ll}|20\d\d\b)/u
 const RE_MOT_SOMMAIRE = /\bsommaire\b/
 const RE_ENTETE = /^\s*(ARR[ÊE]T[ÉE]\s*(PR[ÉE]FECTORAL|N\s*°|n\s*°|INTER)|Arr[êe]t[ée]\s+(n\s*°|pr[ée]fectoral|portant|relatif|modifiant))/im
 const sansAccents = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 
-// Lit le sommaire (lignes après le mot « SOMMAIRE »). Un titre sur deux lignes (la 2e commence en minuscule) est recollé ;
+// Lit le sommaire (lignes après le mot « SOMMAIRE »). Un titre sur deux lignes (la 2e commence en minuscule ou par une année) est recollé ;
 // une entrée dont la page décroît est ignorée, les suivantes continuent.
 export function lireSommaire(pagesSommaire: PageTexte[], nbPagesTotal: number): Acte[] | null {
   const entrees: { titre: string; page: number }[] = []
@@ -20,9 +23,9 @@ export function lireSommaire(pagesSommaire: PageTexte[], nbPagesTotal: number): 
       if (!dansSommaire) { if (RE_MOT_SOMMAIRE.test(sansAccents(ligne).toLowerCase())) dansSommaire = true; continue }
       if (!ligne) continue
       const m = RE_LIGNE_SOMMAIRE.exec(ligne)
-      if (!m) { enAttente = enAttente && /^\p{Ll}/u.test(ligne) ? `${enAttente} ${ligne}` : ligne; continue }
+      if (!m) { enAttente = enAttente && RE_SUITE_DE_TITRE.test(ligne) ? `${enAttente} ${ligne}` : ligne; continue }
       let titre = m[1].replace(/[\s.…_-]+$/, '').trim()
-      if (enAttente && /^\p{Ll}/u.test(titre)) titre = `${enAttente} ${titre}`
+      if (enAttente && RE_SUITE_DE_TITRE.test(titre)) titre = `${enAttente} ${titre}`
       enAttente = null
       const page = +m[2]
       if (titre.length < 15 || page < 1 || page > nbPagesTotal) continue

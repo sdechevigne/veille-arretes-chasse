@@ -26,6 +26,7 @@ export interface EntreePayload {
 
 const STATUTS = ['signe', 'en_attente_signature']
 const RE_ISO = /^(\d{4})-(\d{2})-(\d{2})$/
+const RE_URL_SOURCE = /^https:\/\/[A-Za-z0-9._~-]+(:[0-9]+)?([/?#].*)?$/
 
 // Convention : « cerf » sans précision = cerf_elaphe.
 const sousTypeCanon = (espece: string, sousType: string | null | undefined): string | null =>
@@ -59,7 +60,7 @@ export function construirePayload(p: EntreePayload): PayloadCore {
 }
 
 // Date ISO réelle (format AAAA-MM-JJ et jour existant au calendrier).
-function dateValide(d: string): boolean {
+export function dateValide(d: string): boolean {
   const m = RE_ISO.exec(d ?? '')
   if (!m) return false
   const t = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
@@ -81,6 +82,8 @@ export function validerVocabulaire(payload: PayloadCore): string[] {
   if (a.statut === 'signe' && !a.date_signature) e.push('statut "signe" mais date_signature absente')
   if (a.date_signature != null && !dateValide(a.date_signature)) e.push(`date_signature invalide: "${a.date_signature}"`)
   if (!a.url_source?.trim()) e.push('url_source absente')
+  // Contrainte de la table `arretes` (arretes_url_source_format) : adresse https sans identifiants.
+  else if (!RE_URL_SOURCE.test(a.url_source)) e.push(`url_source non https: "${a.url_source}"`)
 
   for (const per of payload.periodes) {
     if (!(ESPECES as readonly string[]).includes(per.espece_code)) e.push(`espece hors vocabulaire: "${per.espece_code}"`)

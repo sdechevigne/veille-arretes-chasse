@@ -1,19 +1,17 @@
 // Consolidation d'une lecture Claude : périodes retenues, zones publiées perdues, comparaison de deux lectures. Module pur.
 import { appliquerDifference, type PeriodePubliee } from './difference.ts'
-import { construirePayload, type EntreePayload, type PayloadCore, type PeriodePayload } from './payload.ts'
+import { construirePayload, type EntreePayload, type PayloadCore } from './payload.ts'
 import type { LectureClaude } from './types.ts'
 
-export type ModeLecture = 'complet' | 'difference' | 'script_projet_signe'
+export type ModeLecture = 'complet' | 'difference'
 
 const modeDe = (p: { mode_chasse: string | null }): string => p.mode_chasse || 'tous_modes'
 
 /** Périodes à soumettre selon le mode ; en différence, le journal d'application part dans les notes. */
-export function consoliderPeriodes(mode: ModeLecture, sortie: LectureClaude, publiees: PeriodePubliee[], periodesProjet: PeriodePayload[]):
+export function consoliderPeriodes(mode: ModeLecture, sortie: LectureClaude, publiees: PeriodePubliee[]):
   { periodes: PeriodePubliee[]; journal: string[]; suppressionExplicite: boolean } {
   if (mode === 'difference') return appliquerDifference(publiees, sortie)
-  // Périodes du projet : déjà normalisées par construirePayload (mode nul = tous modes), preuve d'origine conservée.
-  const periodes = mode === 'script_projet_signe' ? periodesProjet.map(p => ({ ...p, mode_chasse: modeDe(p) })) : sortie.periodes
-  return { periodes, journal: [], suppressionExplicite: false }
+  return { periodes: sortie.periodes, journal: [], suppressionExplicite: false }
 }
 
 /** Zones publiées qu'aucune période consolidée ne reprend (même espèce, sous-type, mode et zone) : jamais effacées en silence. */
@@ -42,10 +40,11 @@ export function deptDetecte(lu: string | null, nomOfficiel: string): { valeur: s
 }
 
 /** Payload prêt pour la RPC. Extrait source : citation de la première période prouvée (ordre du payload), à défaut
- *  celle de la première suppression (modificatif ne faisant que supprimer). `notes` = mentions de Claude pour l'arrêté publié. */
-export function payloadDe(e: Omit<EntreePayload, 'preuveCore'> & { nom: string; suppressions: LectureClaude['suppressions'] }): PayloadCore {
-  const preuveCore = { code_detecte: e.departement, dept_detecte: deptDetecte(e.acte.departement_lu, e.nom).valeur, millesime_detecte: e.saison, signature_detectee: e.acte.date ?? '', extrait_source: '' }
-  const { suppressions, nom: _nom, ...entree } = e
+ *  celle de la première suppression (modificatif ne faisant que supprimer). `notes` = mentions de Claude pour l'arrêté publié.
+ *  `saisonProuvee` : saison lue dans le texte de l'acte (null = aucune) ; la base la compare à la saison du document. */
+export function payloadDe(e: Omit<EntreePayload, 'preuveCore'> & { nom: string; saisonProuvee: string | null; suppressions: LectureClaude['suppressions'] }): PayloadCore {
+  const preuveCore = { code_detecte: e.departement, dept_detecte: deptDetecte(e.acte.departement_lu, e.nom).valeur, millesime_detecte: e.saisonProuvee ?? '', signature_detectee: e.acte.date ?? '', extrait_source: '' }
+  const { suppressions, nom: _nom, saisonProuvee: _saison, ...entree } = e
   const payload = construirePayload({ ...entree, preuveCore })
   const extrait = payload.periodes.find(p => p.preuve)?.preuve?.citation ?? suppressions[0]?.citation ?? ''
   return { ...payload, preuve: { ...preuveCore, extrait_source: extrait } }

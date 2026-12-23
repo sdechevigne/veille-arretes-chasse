@@ -1,17 +1,16 @@
 // Étage 3 : lecture par Claude des documents a_lire (dossier minimal, preuves C1, consolidation) et soumission à la RPC,
-// qui contrôle (C2-C6) et décide. Raccourcis : indéterminé (aucun appel), ponctuel (objet seul), projet → signé identique.
+// qui contrôle (C2-C6) et décide. Raccourcis : indéterminé (aucun appel), ponctuel (objet seul).
 import type { Archive } from './r2.ts'
 import { messageTentative, PREFIXE_ERREUR_LECTURE, tentativesLecture, type Depot, type DocumentEnBase, type VersionPubliee } from './db.ts'
 import type { Lecteur, RequeteLecture, UsageClaude } from './lecteur.ts'
 import { decouperArticles, saisonsEntete } from './articles.ts'
 import { construireDossier } from './dossier.ts'
-import { comparerProjetSigne } from './projet.ts'
-import { validerVocabulaire, type PeriodePayload } from './payload.ts'
+import { dateValide, validerVocabulaire } from './payload.ts'
 import { consoliderPeriodes, deptDetecte, payloadDe, zonesNonReprises, type ModeLecture } from './consolidation.ts'
 import { controlerC1, enPanne, panne, type Lu } from './controle-c1.ts'
 import { ImageAbsente, pagesSansImage } from './images-pages.ts'
 import type { PeriodePubliee } from './difference.ts'
-import type { Article, PageTexte, PropositionRobot, ResultatSoumission } from './types.ts'
+import type { PageTexte, PropositionRobot, ResultatSoumission } from './types.ts'
 
 export interface DepsLectureClaude {
   depot: Depot; archive: Archive; lecteur: Lecteur
@@ -30,6 +29,8 @@ export interface StatsLectureClaude {
   /** Documents laissés a_lire faute d'image de page (ImageAbsente) : ni traités, ni en erreur ; repris au passage suivant. */
   attenteImages: number
   arretQuota: boolean; arretBudget: boolean; arretPrecoce: boolean
+  /** Message de la panne qui a arrêté le passage (lecteur hors service : modèle retiré, CLI absente…), sinon null. */
+  arretPanne: string | null
   /** Entrée hors cache, sortie, écriture et lecture du cache (la CLI compte l'entrée en cache à part). */
   tokens: UsageClaude
   decisions: { documentId: string; departement: string; decision: string }[]
@@ -40,6 +41,10 @@ export const TOKENS_MAX = 40_000
 
 /** Quota de l'abonnement atteint : on arrête le passage, le document en cours reste intact. */
 class QuotaAtteint extends Error {}
+/** Le lecteur n'a rien rendu d'exploitable, en Sonnet puis en Opus : panne du lecteur, pas un défaut du document. */
+class PanneLecteur extends Error {}
+/** Pannes du lecteur d'affilée au-delà desquelles le passage s'arrête : le lecteur est hors service, inutile d'user les tentatives de toute la file. */
+export const PANNES_CONSECUTIVES_MAX = 3
 
 const TYPES_LISIBLES = ['projet', 'annuel', 'modificatif', 'esod', 'ponctuel'] as const
 export type TypeLisible = typeof TYPES_LISIBLES[number]
@@ -50,7 +55,8 @@ export async function lireAvecClaude(deps: DepsLectureClaude, o: OptionsLectureC
   // Journal défaillant : ne doit jamais faire échouer ni re-marquer un document (la trace est un confort, pas un état).
   const log = (l: string) => { try { deps.log?.(l) } catch { /* journal indisponible */ } }
   const now = deps.now ?? (() => new Date())
-  const stats: StatsLectureClaude = { traites: 0, publie: 0, publieNote: 0, enAttente: 0, ignores: 0, sansLecture: 0, erreurs: 0, attenteImages: 0, arretQuota: false, arretBudget: false, arretPrecoce: false, tokens: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, decisions: [] }
+  const stats: StatsLectureClaude = { traites: 0, publie: 0, publieNote: 0, enAttente: 0, ignores: 0, sansLecture: 0, erreurs: 0, attenteImages: 0, arretQuota: false, arretBudget: false, arretPrecoce: false, arretPanne: null, tokens: { input: 0, output: 0, cache_creation: 0, cache_read: 0 }, decisions: [] }
+  let pannesDAffilee = 0
   for (const doc of await deps.depot.documentsALire(o.limite, now(), o.departements)) {
     if (o.echeance && now() >= o.echeance) { stats.arretPrecoce = true; log('échéance atteinte : lecture Claude interrompue'); break }
     if (o.budgetTokens !== undefined && totalTokens(stats.tokens) >= o.budgetTokens) {
@@ -66,8 +72,11 @@ export async function lireAvecClaude(deps: DepsLectureClaude, o: OptionsLectureC
       const message = messageErreur((e as Error).message, tentativesLecture(doc.erreur) + 1)
       log(`${doc.departement} erreur : ${message}`)
       try { await deps.depot.marquerErreur(doc.id, message) } catch (e2) { log(`${doc.departement} : marquerErreur a échoué (${(e2 as Error).message}) après « ${message} »`) }
+      pannesDAffilee = e instanceof PanneLecteur ? pannesDAffilee + 1 : 0
+      if (pannesDAffilee >= PANNES_CONSECUTIVES_MAX) { stats.arretPanne = (e as Error).message; log(`lecteur hors service (${pannesDAffilee} pannes d’affilée) : passage arrêté`); break }
       continue
     }
+    pannesDAffilee = 0
     // Hors du try : une fois la proposition enregistrée, plus rien ne doit marquer le document en erreur (doublon au rejeu).
     stats.traites++
     if (!r) continue
@@ -96,14 +105,17 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
       : !estLisible(type) ? `type ${type ?? 'absent'} : pas de lecture Claude` : 'texte extrait absent : lecture Claude impossible'
     await depot.majStatut(doc.id, 'en_attente', motif); stats.sansLecture++; log(`${dept} en attente : ${motif}`); return null
   }
+  // Refus déterministe (une relecture donnerait le même) : sorti de la file, en attente d'un opérateur, avec son motif.
+  const enAttente = async (motif: string): Promise<null> => {
+    await depot.majStatut(doc.id, 'en_attente', motif); stats.sansLecture++; log(`${dept} en attente : ${motif}`); return null
+  }
   const pages = await lirePages(deps.archive, doc.texte_r2_key)
   const articles = decouperArticles(pages)
   const notes: string[] = []
 
-  // Saison : celle de l'en-tête doit être celle du document (sinon refus explicite, rejouable après correction).
+  // Saison : celle que l'acte s'attribue doit être celle du document (la lecture mécanique l'a déjà corrigée quand elle le pouvait).
   const saisons = saisonsEntete(articles)
-  if (saisons.length === 1 && saisons[0] !== saison) throw new Error(`saison lue ${saisons[0]} ≠ saison du document ${saison}`)
-  if (saisons.length !== 1) notes.push(`${saisons.length ? `plusieurs saisons dans l'en-tête (${saisons.join(', ')})` : "aucune saison dans l'en-tête"} : saison du document retenue`)
+  if (saisons.length === 1 && saisons[0] !== saison) return enAttente(`saison de l'acte ${saisons[0]} ≠ saison du document ${saison}`)
 
   const usage: UsageClaude = { input: 0, output: 0, cache_creation: 0, cache_read: 0 }
   const appeler = async (req: Omit<RequeteLecture, 'systeme' | 'schema'>) => {
@@ -120,49 +132,54 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
     const r = await appeler({ modele: 'sonnet', texte })
     if (!enPanne(r)) return { sortie: r.sortie, modele: r.modele, relanceOpus: false }
     const r2 = await appeler({ modele: 'opus', texte })
-    if (enPanne(r2)) throw new Error(panne(r2))
+    if (enPanne(r2)) throw new PanneLecteur(panne(r2))
     return { sortie: r2.sortie, modele: r2.modele, relanceOpus: true }
   }
-  const prep = await preparerDossier(deps, { ...doc, type_detecte: type, texte_r2_key: doc.texte_r2_key }, notes, { pages, articles })
+  const prep = await preparerDossier(deps, { ...doc, type_detecte: type, texte_r2_key: doc.texte_r2_key }, { pages })
   const d = prep.dossier
-  // Garde de taille : un dossier trop long n'est jamais envoyé (refus explicite, rejouable).
-  if (d.estimationTokens > TOKENS_MAX) throw new Error(`document trop long (${d.estimationTokens} tokens estimés)`)
+  const { mode, publiee } = prep
+  // Un modificatif ne se lit que sur une version publiée : lu seul, il remplacerait tout le calendrier par ses deux ou trois lignes.
+  if (mode === 'difference' && !publiee.arrete) return enAttente(`${type} sans version publiée pour ${saison} : à reprendre une fois l'arrêté annuel publié`)
+  if (d.estimationTokens > TOKENS_MAX) return enAttente(`document trop long pour la lecture (${d.estimationTokens} tokens estimés)`)
   if (d.sansArticles) notes.push('document sans article numéroté : texte envoyé entier')
-  // Garde avant tout appel Claude : une page scannée sans image empêcherait le C1 d'aboutir (lecture payée pour rien). Inutile
-  // sans C1 (ponctuel, raccourci projet → signé), qui ne relit jamais une page sur image.
-  if (prep.mode !== 'script_projet_signe') {
+  // Garde avant tout appel Claude : une page scannée sans image empêcherait le C1 d'aboutir (lecture payée pour rien).
+  // Inutile pour un ponctuel, dont seul l'objet est lu.
+  if (mode !== 'objet') {
     const sansImage = await pagesSansImage(deps.archive, doc, pages)
     if (sansImage.length) throw new ImageAbsente(sansImage[0])
   }
 
   // Ponctuel (E5) : seul l'objet est lu, pour l'historique ; aucune proposition.
-  if (type === 'ponctuel') {
+  if (mode === 'objet' || type === 'ponctuel') {
     const { acte } = (await lire(d.texte)).sortie
     await depot.marquerIgnore(doc.id, 'ponctuel sans effet sur les dates', { numero: acte.numero, date: acte.date, objet: acte.objet })
     stats.ignores++; log(`${dept} ignoré : ponctuel (${acte.objet})`); return null
   }
-  const { mode, publiee, periodesProjet } = prep
-  let lu = await lire(d.texte)
-  let c1 = { ok: true, details: [] as string[] }; let doubleLecture = false; let lecturesImage = 0
-  if (mode !== 'script_projet_signe') ({ lu, c1, doubleLecture, lecturesImage } = await controlerC1(deps, doc, pages, d, lu, appeler, notes))
+  const { lu, c1: c1Preuves, doubleLecture, lecturesImage } = await controlerC1(deps, doc, pages, d, await lire(d.texte), appeler, notes)
+  const acte = { ...lu.sortie.acte }
+  // Date d'un acte non signé : simple repère d'historique. Illisible, elle est écartée plutôt que de faire échouer l'enregistrement.
+  if (acte.date !== null && !acte.signe && !dateValide(acte.date)) { notes.push(`date de l'acte illisible écartée (« ${acte.date} »)`); acte.date = null }
+
+  // Saison lue par Claude dans le texte : elle doit être celle du document, sinon les années déduites seraient fausses.
+  if (acte.saison_lue && acte.saison_lue !== saison) return enAttente(`saison lue ${acte.saison_lue} ≠ saison du document ${saison}`)
+  // Modificatif dont rien n'a été lu : ni proposition (elle recopierait la version publiée), ni oubli silencieux.
+  if (mode === 'difference' && !lu.sortie.periodes.length && !lu.sortie.suppressions.length) return enAttente(`${type} sans modification de dates lue (${acte.objet})`)
 
   // Consolidation, zones publiées perdues (jamais en silence), payload et refus locaux avant la RPC.
-  const conso = consoliderPeriodes(mode, lu.sortie, publiee.periodes, periodesProjet)
+  const conso = consoliderPeriodes(mode, lu.sortie, publiee.periodes)
   notes.push(...conso.journal)
   const zones = zonesNonReprises(publiee.periodes, conso.periodes)
-  if (zones.length) c1 = { ok: false, details: [...c1.details, ...zones] }
-  const { acte } = lu.sortie
+  const c1 = zones.length ? { ok: false, details: [...c1Preuves.details, ...zones] } : c1Preuves
   if (type === 'projet' && acte.signe) notes.push('projet lu comme signé : statut signé retenu')
   const nom = deps.noms[dept] ?? dept
   const noteDept = deptDetecte(acte.departement_lu, nom).note
   if (noteDept) notes.push(noteDept)
-  const payload = payloadDe({ departement: dept, saison, nom, statut: acte.signe ? 'signe' : 'en_attente_signature', acte, url: doc.url, periodes: conso.periodes, notes: lu.sortie.notes, suppressions: lu.sortie.suppressions })
-  // Refus de validation : déterministe (une relecture donnerait le même refus) → sorti de la file, en attente d'un opérateur.
+  // Preuve de la saison : celle que Claude a lue, sinon celle que l'acte s'attribue dans son en-tête. Jamais celle du document recopiée.
+  const saisonProuvee = acte.saison_lue ?? (saisons.length === 1 ? saisons[0] : null)
+  if (!saisonProuvee) notes.push(`${saisons.length ? `plusieurs saisons dans l'en-tête (${saisons.join(', ')})` : "aucune saison dans l'en-tête"} : saison non prouvée par le texte`)
+  const payload = payloadDe({ departement: dept, saison, saisonProuvee, nom, statut: acte.signe ? 'signe' : 'en_attente_signature', acte, url: doc.url, periodes: conso.periodes, notes: lu.sortie.notes, suppressions: lu.sortie.suppressions })
   const refus = validerVocabulaire(payload)
-  if (refus.length) {
-    const motif = `payload refusé : ${refus.join(' ; ')}`
-    await depot.majStatut(doc.id, 'en_attente', motif); stats.sansLecture++; log(`${dept} en attente : ${motif}`); return null
-  }
+  if (refus.length) return enAttente(`payload refusé : ${refus.join(' ; ')}`)
 
   const proposition: PropositionRobot = {
     document_id: doc.id, departement: dept, saison, mode, type_acte: type, payload, acte: { numero: acte.numero, date: acte.date, objet: acte.objet },
@@ -184,38 +201,27 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
 }
 
 export interface DossierPrepare {
-  mode: ModeLecture
+  /** `objet` : acte ponctuel, dont seul l'objet est lu (aucune période, aucun contrôle de preuve). */
+  mode: ModeLecture | 'objet'
   /** Version publiée du couple (non consultée pour un ponctuel : vide). */
   publiee: VersionPubliee
-  periodesProjet: PeriodePayload[]
   dossier: ReturnType<typeof construireDossier>
 }
 
 /** Mode de lecture et dossier qui serait envoyé à Claude pour un document lisible, sans aucun appel Claude.
- *  Partagé entre la lecture et la commande d'inspection `dossier` ; les notes de choix de mode sont ajoutées à `notes`. */
+ *  Partagé entre la lecture et la commande d'inspection `dossier`. */
 export async function preparerDossier(
   deps: Pick<DepsLectureClaude, 'depot' | 'archive' | 'noms'>,
   doc: Pick<DocumentEnBase, 'departement' | 'saison'> & { type_detecte: TypeLisible; texte_r2_key: string },
-  notes: string[],
-  texte?: { pages: PageTexte[]; articles: Article[] },
+  texte?: { pages: PageTexte[] },
 ): Promise<DossierPrepare> {
   const dept = doc.departement; const saison = doc.saison; const type = doc.type_detecte
   const pages = texte?.pages ?? await lirePages(deps.archive, doc.texte_r2_key)
-  const articles = texte?.articles ?? decouperArticles(pages)
-  const construire = (mode: ModeLecture, publiees?: PeriodePubliee[]) =>
+  const construire = (mode: DossierPrepare['mode'], publiees?: PeriodePubliee[]) =>
     construireDossier({ departement: dept, nom: deps.noms[dept] ?? dept, saison, type, mode, pages, publiees })
-  if (type === 'ponctuel') return { mode: 'script_projet_signe', publiee: { arrete: null, periodes: [] }, periodesProjet: [], dossier: construire('script_projet_signe') }
-
-  // Mode : complet, différence (sur la version publiée) ou raccourci projet → signé si les articles sont identiques (E3).
+  if (type === 'ponctuel') return { mode: 'objet', publiee: { arrete: null, periodes: [] }, dossier: construire('objet') }
+  // Complet (projet, annuel) ou différence sur la version publiée (modificatif, ESOD).
+  const mode: ModeLecture = type === 'modificatif' || type === 'esod' ? 'difference' : 'complet'
   const publiee = await deps.depot.versionPubliee(dept, saison)
-  let mode: ModeLecture = type === 'modificatif' || type === 'esod' ? 'difference' : 'complet'
-  if (mode === 'difference' && !publiee.arrete) { mode = 'complet'; notes.push(`${type} : aucune version publiée, lecture complète`) }
-  let periodesProjet: PeriodePayload[] = []
-  if (type === 'annuel') {
-    const projet = await deps.depot.propositionProjet(dept, saison)
-    if (projet && comparerProjetSigne(decouperArticles(await lirePages(deps.archive, projet.texte_r2_key)), articles).identique) {
-      mode = 'script_projet_signe'; periodesProjet = projet.periodes; notes.push('articles identiques au projet : périodes du projet reprises')
-    }
-  }
-  return { mode, publiee, periodesProjet, dossier: construire(mode, mode === 'difference' ? publiee.periodes : undefined) }
+  return { mode, publiee, dossier: construire(mode, mode === 'difference' ? publiee.periodes : undefined) }
 }

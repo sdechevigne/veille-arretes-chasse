@@ -119,8 +119,8 @@ Article 1 : La chasse est ouverte du 20 septembre 2026 au 28 février 2027.`)] }
     expect(d.texte).not.toContain('Périodes actuellement publiées')
   })
 
-  it('réduit le dossier script_projet_signe à en-tête + dernier article + signature', () => {
-    const s = construireDossier({ ...base, mode: 'script_projet_signe' })
+  it('réduit le dossier d’un acte ponctuel (mode objet) à en-tête + dernier article + signature', () => {
+    const s = construireDossier({ ...base, mode: 'objet' })
     expect(s.texte).toContain('=== En-tête (page 1) ===')
     expect(s.texte).toContain('=== Article 4 (page 2) ===')
     expect(s.texte).toContain('[SIGNATAIRE]')

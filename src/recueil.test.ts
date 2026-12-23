@@ -36,6 +36,14 @@ describe('lireSommaire — robustesse', () => {
     const a = lireSommaire(lignes('SOMMAIRE', TROIS[0], 'Arrêté modifiant la composition de la commission ..... 3', TROIS[1]), 22)!
     expect(a.map(x => [x.pageDebut, x.pageFin])).toEqual([[3, 3], [3, 8], [9, 22]])
   })
+  it('(f) un numéro d’acte en fin de ligne n’est pas un numéro de page', () => {
+    const a = lireSommaire(lignes('SOMMAIRE', 'Arrêté n° DDT-SEN-2027-120', 'portant ouverture et clôture de la chasse ........ 12', TROIS[2], 'Arrêté portant nomination du régisseur ..... 20'), 30)!
+    expect(a.map(x => x.pageDebut)).toEqual([12, 14, 20]); expect(a[0].titre).toBe('Arrêté n° DDT-SEN-2027-120 portant ouverture et clôture de la chasse')
+  })
+  it('(g) titre coupé avant la saison : la seconde ligne est recollée', () => {
+    const a = lireSommaire(lignes('SOMMAIRE', 'Arrêté relatif à l’ouverture et à la clôture de la chasse pour la campagne', '2027-2028 dans le département de la Manche ........ 12', TROIS[2], 'Arrêté portant nomination du régisseur ..... 20'), 30)!
+    expect(a[0].titre).toMatch(/clôture de la chasse pour la campagne 2027-2028 dans le département/); expect(a[0].pageDebut).toBe(12)
+  })
   it('(e) numéro décroissant ignoré, les suivants conservés', () => {
     const a = lireSommaire(lignes('SOMMAIRE', TROIS[0], 'Arrêté erroné de la préfecture de test ..... 2', TROIS[1], TROIS[2]), 22)!
     expect(a.map(x => x.pageDebut)).toEqual([3, 9, 14])

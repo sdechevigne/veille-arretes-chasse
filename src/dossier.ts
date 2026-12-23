@@ -7,7 +7,8 @@ import type { PageTexte } from './types.ts'
 export interface EntreeDossier {
   departement: string; nom: string; saison: string
   type: 'projet' | 'annuel' | 'modificatif' | 'esod' | 'ponctuel'
-  mode: 'complet' | 'difference' | 'script_projet_signe'
+  /** `objet` : acte ponctuel, seuls l'en-tête et le bloc de signature sont envoyés. */
+  mode: 'complet' | 'difference' | 'objet'
   pages: PageTexte[]; publiees?: PeriodePubliee[]; articlesCibles?: string[]
 }
 
@@ -76,7 +77,7 @@ export function construireDossier(d: EntreeDossier): { texte: string; pagesInclu
   // Le dernier article porte le bloc de signature (« Fait à … le … », signataire) : toujours montré, pour juger `acte.signe`.
   const dernier = numerotes[numerotes.length - 1]
   const cibles = d.articlesCibles ? new Set(d.articlesCibles) : null
-  const retenus = d.mode === 'script_projet_signe' ? [dernier]
+  const retenus = d.mode === 'objet' ? [dernier]
     : [...articlesDates(numerotes).filter(a => !cibles || cibles.has(a.numero)), dernier]
   const blocs = [...new Set(retenus.filter(Boolean))].map(article)
 

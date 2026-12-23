@@ -18,7 +18,8 @@ export function dateIso(fragment: string, saison: string): { iso: string; anneeD
   const mois = nomMois ? MOIS_RE.findIndex(re => re.test(nomMois)) + 1 : +m[5]
   let annee = +(m[3] ?? m[6] ?? m[8] ?? 0)
   const anneeDeduite = !annee
-  if (anneeDeduite) annee = mois >= 7 ? an1 : an2
+  // Sans année : juin à décembre → première année (l'ouverture anticipée du 1er juin précède l'ouverture générale), janvier à mai → seconde.
+  if (anneeDeduite) annee = mois >= 6 ? an1 : an2
   if (annee !== an1 && annee !== an2) return null
   const jour = m[7] ? new Date(Date.UTC(annee, mois, 0)).getUTCDate() : +(m[1] ?? m[4])
   const d = new Date(Date.UTC(annee, mois - 1, jour))
@@ -32,10 +33,11 @@ const JOUR_NU = String.raw`\b(\d{1,2})(?:er|"|’|')?\s+au\s+(?=\d{1,2}(?:er|"|�
 const RE_DATES_PLAGES = new RegExp(`${JOUR_NU}|${RE_DATES.source}`, 'gi')
 
 // Toutes les dates ISO valides du texte, dans l'ordre, avec leur position [debut, fin) ; jour nu : position du jour seul.
-export function datesPositionnees(t: string, saison: string): { iso: string; debut: number; fin: number }[] {
+// `anneeDeduite` : la date est écrite sans son année (celle-ci vient de la saison).
+export function datesPositionnees(t: string, saison: string): { iso: string; debut: number; fin: number; anneeDeduite: boolean }[] {
   return [...t.matchAll(RE_DATES_PLAGES)].flatMap(m => {
     const d = dateIso(m[1] ? [m[1], m[2], m[3]].filter(Boolean).join(' ') : m[0], saison)
-    return d ? [{ iso: d.iso, debut: m.index, fin: m.index + (m[1] ? m[1].length : m[0].length) }] : []
+    return d ? [{ iso: d.iso, debut: m.index, fin: m.index + (m[1] ? m[1].length : m[0].length), anneeDeduite: d.anneeDeduite }] : []
   })
 }
 

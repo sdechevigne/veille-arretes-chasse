@@ -97,20 +97,6 @@ describe('creerDepotMemoire — lecture Claude', () => {
     d.etat.publiees.push({ departement: '54', saison: '2026-2027', arrete, periodes })
     expect(await d.versionPubliee('54', '2026-2027')).toEqual({ arrete, periodes })
   })
-  it('propositionProjet : dernière proposition projet non annulée et validée (publiée ou validée / corrigée par un humain), avec le texte de son document', async () => {
-    const d = await depotAvec([{ statut: 'propose', decouvert_le: '2026-05-01T00:00:00Z' }, { statut: 'propose', decouvert_le: '2026-05-02T00:00:00Z' }])
-    d.etat.documents[0].texte_r2_key = 't1'; d.etat.documents[1].texte_r2_key = 't2'
-    const prop = (o: object) => ({ id: 'p', document_id: 'doc-1', departement: '54', saison: '2026-2027', type_acte: 'projet', decision: 'publie', annulee_le: null, created_at: '2026-05-01T00:00:00Z', payload: { periodes: [{ espece_code: 'sanglier' }] }, ...o }) as any
-    expect(await d.propositionProjet('54', '2026-2027')).toBeNull()
-    d.etat.propositions.push(prop({}), prop({ document_id: 'doc-2', created_at: '2026-05-03T00:00:00Z', decision: 'rejete' }), prop({ document_id: 'doc-2', created_at: '2026-05-04T00:00:00Z', annulee_le: '2026-05-05T00:00:00Z' }), prop({ type_acte: 'annuel', document_id: 'doc-2', created_at: '2026-05-06T00:00:00Z' }), prop({ document_id: 'doc-2', created_at: '2026-05-06T01:00:00Z', decision: 'en_attente' }))
-    expect(await d.propositionProjet('54', '2026-2027')).toEqual({ texte_r2_key: 't1', periodes: [{ espece_code: 'sanglier' }] })
-    for (const decision of ['publie_note', 'valide_humain', 'corrige_humain']) {
-      d.etat.propositions.push(prop({ document_id: 'doc-2', created_at: `2026-05-06T0${2 + ['publie_note', 'valide_humain', 'corrige_humain'].indexOf(decision)}:00:00Z`, decision }))
-      expect(await d.propositionProjet('54', '2026-2027')).toEqual({ texte_r2_key: 't2', periodes: [{ espece_code: 'sanglier' }] })
-    }
-    d.etat.propositions.push(prop({ document_id: 'disparu', created_at: '2026-05-07T00:00:00Z' }))
-    expect(await d.propositionProjet('54', '2026-2027')).toBeNull()
-  })
   it('marquerIgnore garde l’acte ; majStatut pose statut et motif', async () => {
     const d = await depotAvec([{ statut: 'a_lire', decouvert_le: '2026-10-01T00:00:00Z' }, { statut: 'a_lire', decouvert_le: '2026-10-01T00:00:00Z' }])
     await d.marquerIgnore('doc-1', 'ponctuel sans effet sur les dates', { numero: 'N1', date: '2026-08-01', objet: 'Battue administrative' })

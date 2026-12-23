@@ -22,10 +22,12 @@ describe('dateIso (limites)', () => {
     const mois = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
     mois.forEach((m, i) => {
       const mm = String(i + 1).padStart(2, '0')
-      const an = i + 1 >= 7 ? 2026 : 2027
+      // Sans année, juin va à la première année (ouverture anticipée du 1er juin) ; écrit avec son année, il la garde.
+      const an = i + 1 >= 6 ? 2026 : 2027
       expect(dateIso(`5 ${m} ${an}`, '2026-2027')).toEqual({ iso: `${an}-${mm}-05`, anneeDeduite: false })
       expect(dateIso(`5 ${m}`, '2026-2027')).toEqual({ iso: `${an}-${mm}-05`, anneeDeduite: true })
     })
+    expect(dateIso('30 juin 2027', '2026-2027')).toEqual({ iso: '2027-06-30', anneeDeduite: false })
     expect(dateIso('3 fevrier 2027', '2026-2027')?.iso).toBe('2027-02-03')
     expect(dateIso('3 aout 2026', '2026-2027')?.iso).toBe('2026-08-03')
     expect(dateIso('3 decembre 2026', '2026-2027')?.iso).toBe('2026-12-03')
@@ -105,8 +107,8 @@ describe('datesDe — « dernier jour de <mois> » (R45)', () => {
   it('position : la date couvre toute l’expression', () => {
     const t = 'Du 1er Juin au dernier jour de février.'
     expect(datesPositionnees(t, '2026-2027')).toEqual([
-      { iso: '2027-06-01', debut: 3, fin: 11 },
-      { iso: '2027-02-28', debut: 15, fin: 38 },
+      { iso: '2026-06-01', debut: 3, fin: 11, anneeDeduite: true },
+      { iso: '2027-02-28', debut: 15, fin: 38, anneeDeduite: true },
     ])
   })
   it('« avant-dernier jour » n’est PAS le dernier jour : aucune date (tiret, espace, tirets typographiques, texte normalisé)', () => {
@@ -130,9 +132,9 @@ describe('datesPositionnees', () => {
   it('chaque date valide avec sa position (jour nu : fin après le jour)', () => {
     const t = 'du 1 au 15 septembre 2026, puis le 2 octobre'
     expect(datesPositionnees(t, '2026-2027')).toEqual([
-      { iso: '2026-09-01', debut: 3, fin: 4 },
-      { iso: '2026-09-15', debut: 8, fin: 25 },
-      { iso: '2026-10-02', debut: 35, fin: 44 },
+      { iso: '2026-09-01', debut: 3, fin: 4, anneeDeduite: false },
+      { iso: '2026-09-15', debut: 8, fin: 25, anneeDeduite: false },
+      { iso: '2026-10-02', debut: 35, fin: 44, anneeDeduite: true },
     ])
     expect(datesPositionnees(t, '2026-2027').map(d => d.iso)).toEqual(datesDe(t, '2026-2027'))
   })

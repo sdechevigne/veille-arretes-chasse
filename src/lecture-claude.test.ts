@@ -102,8 +102,7 @@ describe('lireAvecClaude', () => {
   it('preparerDossier (commande dossier) : même mode et même dossier que la lecture, sans appel Claude', async () => {
     const m = await monter([{ type: 'modificatif', pages: MODIF }], [])
     m.depot.etat.publiees.push({ departement: '54', saison: '2026-2027', arrete: ARRETE, periodes: [publiee({})] })
-    const notes: string[] = []
-    const p = await preparerDossier({ depot: m.depot, archive: m.archive, noms: NOMS }, m.doc(0), notes)
+    const p = await preparerDossier({ depot: m.depot, archive: m.archive, noms: NOMS }, m.doc(0))
     expect(p.mode).toBe('difference')
     expect(p.dossier.texte).toContain('Le sanglier peut être chassé du 15 juin 2026')
     expect(p.dossier.estimationTokens).toBeGreaterThan(0)
@@ -401,11 +400,20 @@ describe('lireAvecClaude', () => {
     expect(p.payload.notes).toBeNull()
   })
 
-  it('modificatif sans version publiée : lecture complète et note', async () => {
-    const m = await monter([{ type: 'modificatif', pages: MODIF }], [ok(sortie({ periodes: [P_MODIF] }))])
+  it('modificatif sans version publiée : en attente sans appel Claude, jamais lu comme un arrêté complet', async () => {
+    const m = await monter([{ type: 'modificatif', pages: MODIF }], [])
+    const stats = await m.lancer()
+    expect(m.lecteur.requetes).toHaveLength(0); expect(m.depot.etat.propositions).toHaveLength(0)
+    expect(m.doc(0)).toMatchObject({ statut_traitement: 'en_attente', erreur: "modificatif sans version publiée pour 2026-2027 : à reprendre une fois l'arrêté annuel publié" })
+    expect(stats).toMatchObject({ sansLecture: 1, erreurs: 0 })
+  })
+
+  it('modificatif dont rien n’est lu : en attente, aucune proposition qui recopierait la version publiée', async () => {
+    const m = await monter([{ type: 'modificatif', pages: MODIF }], [ok(sortie({ periodes: [], acte: { ...ACTE, signe: false, date: null, objet: 'Modification du plan de chasse' } }))])
+    m.depot.etat.publiees.push({ departement: '54', saison: '2026-2027', arrete: ARRETE, periodes: [publiee({})] })
     await m.lancer()
-    const p = m.depot.etat.propositions[0]
-    expect(p.mode).toBe('complet'); expect(p.lecture.notes).toMatch(/aucune version publiée/)
+    expect(m.depot.etat.propositions).toHaveLength(0)
+    expect(m.doc(0)).toMatchObject({ statut_traitement: 'en_attente', erreur: 'modificatif sans modification de dates lue (Modification du plan de chasse)' })
   })
 
   it('zone publiée remplacée (différence) ou non reprise (complet) : signalée en C1, jamais effacée en silence', async () => {
@@ -420,18 +428,12 @@ describe('lireAvecClaude', () => {
     expect(b.depot.etat.propositions[0].c1.details).toEqual(['zone publiée non reprise : lievre battue (Plaine)'])
   })
 
-  it('annuel après un projet identique : script_projet_signe, une requête courte, périodes du projet', async () => {
-    const m = await monter([{ type: 'projet', pages: PROJET, statut: 'propose' }, {}], [ok(sortie({ periodes: [] }))])
-    const periodesProjet = [P1, P2].map(({ preuve: pr, ...x }) => ({ ...x, preuve: pr }))
-    m.depot.etat.propositions.push({ id: 'p0', document_id: 'doc-1', departement: '54', saison: '2026-2027', type_acte: 'projet', decision: 'publie', annulee_le: null, created_at: '2026-05-01T00:00:00Z', payload: { periodes: periodesProjet } } as any)
-    const stats = await m.lancer()
-    expect(m.lecteur.requetes).toHaveLength(1)
-    expect(m.lecteur.requetes[0].texte).toContain('mode script_projet_signe')
-    expect(m.lecteur.requetes[0].texte).not.toContain('Article 1 :')
-    const p = m.depot.etat.propositions[1]
-    expect(p).toMatchObject({ mode: 'script_projet_signe', type_acte: 'annuel', c1: { ok: true } })
-    expect(p.payload.periodes.map(x => x.preuve)).toEqual([P2.preuve, P1.preuve])
-    expect(stats.publie).toBe(1)
+  it('annuel après un projet identique : relu en entier et prouvé sur son propre texte (aucun raccourci)', async () => {
+    const m = await monter([{ type: 'projet', pages: PROJET, statut: 'propose' }, {}], [ok(sortie())])
+    m.depot.etat.propositions.push({ id: 'p0', document_id: 'doc-1', departement: '54', saison: '2026-2027', type_acte: 'projet', decision: 'publie', annulee_le: null, created_at: '2026-05-01T00:00:00Z', payload: { periodes: [P1, P2] } } as any)
+    await m.lancer()
+    expect(m.lecteur.requetes[0].texte).toContain('mode complet'); expect(m.lecteur.requetes[0].texte).toContain('Article 1 :')
+    expect(m.depot.etat.propositions[1]).toMatchObject({ mode: 'complet', type_acte: 'annuel', c1: { ok: true } })
   })
 
   it('projet lu comme signé : statut signé retenu et noté', async () => {
@@ -445,7 +447,7 @@ describe('lireAvecClaude', () => {
     const pages = ["PRÉFET DE MEURTHE-ET-MOSELLE\nARRÊTÉ N° 2026/DDT/90 autorisant une battue administrative, campagne 2026-2027\nArticle 1 : Une battue est autorisée le 3 novembre 2026.\nFait à Nancy, le 20 octobre 2026"]
     const m = await monter([{ type: 'ponctuel', pages }], [ok(sortie({ periodes: [], acte: { ...ACTE, numero: '2026/DDT/90', date: '2026-10-20', objet: 'Battue administrative au sanglier' } }))])
     const stats = await m.lancer()
-    expect(m.lecteur.requetes[0].texte).toContain('type ponctuel, mode script_projet_signe')
+    expect(m.lecteur.requetes[0].texte).toContain('type ponctuel, mode objet')
     expect(m.doc(0)).toMatchObject({ statut_traitement: 'ignore', erreur: 'ponctuel sans effet sur les dates', objet: 'Battue administrative au sanglier', numero_acte: '2026/DDT/90', date_acte: '2026-10-20' })
     expect(m.depot.etat.propositions).toHaveLength(0)
     expect(stats).toMatchObject({ ignores: 1, tokens: { input: 100, output: 50 } })
@@ -459,24 +461,43 @@ describe('lireAvecClaude', () => {
     expect(stats).toMatchObject({ sansLecture: 1, ignores: 0 })
   })
 
-  it('saison lue différente de celle du document → erreur sans appel Claude', async () => {
+  it('saison de l’acte différente de celle du document → en attente sans appel Claude (refus définitif, pas une panne)', async () => {
     const m = await monter([{ pages: [AP[0].replace('2026-2027', '2025-2026')] }], [])
-    await m.lancer()
-    expect(m.lecteur.requetes).toHaveLength(0)
-    expect(m.doc(0).erreur).toBe('lecture claude : saison lue 2025-2026 ≠ saison du document 2026-2027 (tentative 1)')
+    const stats = await m.lancer()
+    expect(m.lecteur.requetes).toHaveLength(0); expect(stats).toMatchObject({ erreurs: 0, sansLecture: 1 })
+    expect(m.doc(0)).toMatchObject({ statut_traitement: 'en_attente', erreur: "saison de l'acte 2025-2026 ≠ saison du document 2026-2027" })
   })
 
-  it('aucune saison dans l’en-tête : saison du document retenue, note', async () => {
-    const m = await monter([{ pages: [AP[0].replace(' pour la campagne 2026-2027', '')] }], [ok(sortie())])
+  it('saison lue par Claude différente de celle du document → en attente, aucune proposition', async () => {
+    const m = await monter([{ pages: [AP[0].replace(' pour la campagne 2026-2027', '')] }], [ok(sortie({ acte: { ...ACTE, saison_lue: '2025-2026' } }))])
     await m.lancer()
-    expect(m.depot.etat.propositions[0].lecture.notes).toMatch(/saison/)
+    expect(m.depot.etat.propositions).toHaveLength(0)
+    expect(m.doc(0)).toMatchObject({ statut_traitement: 'en_attente', erreur: 'saison lue 2025-2026 ≠ saison du document 2026-2027' })
   })
 
-  it('document trop long → erreur sans appel Claude', async () => {
+  it('saison : la preuve du payload est celle lue dans le texte, jamais celle du document recopiée', async () => {
+    const lue = await monter([{}], [ok(sortie())])
+    await lue.lancer()
+    expect(lue.depot.etat.propositions[0].payload.preuve!.millesime_detecte).toBe('2026-2027')
+    // Aucune saison ni dans l'en-tête ni dans la lecture : un arrêté signé n'est pas proposé sous une saison supposée.
+    const muet = await monter([{ pages: [AP[0].replace(' pour la campagne 2026-2027', '')] }], [ok(sortie({ acte: { ...ACTE, saison_lue: null } }))])
+    await muet.lancer()
+    expect(muet.depot.etat.propositions).toHaveLength(0)
+    expect(muet.doc(0).statut_traitement).toBe('en_attente'); expect(muet.doc(0).erreur).toMatch(/preuve\.millesime_detecte "" != saison "2026-2027"/)
+  })
+
+  it('document trop long → en attente sans appel Claude', async () => {
     const m = await monter([{ pages: [`${ENTETE}\nArticle 1 : sanglier du 1er juin 2026 au 28 février 2027 ${'x'.repeat(140_000)}`] }], [])
     const stats = await m.lancer()
-    expect(m.lecteur.requetes).toHaveLength(0); expect(stats.erreurs).toBe(1)
-    expect(m.doc(0).erreur).toMatch(/^lecture claude : document trop long \(\d+ tokens estimés\) \(tentative 1\)$/)
+    expect(m.lecteur.requetes).toHaveLength(0); expect(stats).toMatchObject({ erreurs: 0, sansLecture: 1 })
+    expect(m.doc(0).statut_traitement).toBe('en_attente'); expect(m.doc(0).erreur).toMatch(/^document trop long pour la lecture \(\d+ tokens estimés\)$/)
+  })
+
+  it('lecteur hors service : le passage s’arrête à la troisième panne d’affilée, le reste de la file est intact', async () => {
+    const m = await monter([{}, {}, {}, {}, {}], Array(6).fill(echec('cli')))
+    const stats = await m.lancer()
+    expect(stats).toMatchObject({ traites: 3, erreurs: 3, arretPanne: 'claude cli : échec cli' }); expect(m.lecteur.requetes).toHaveLength(6)
+    expect([3, 4].map(i => m.doc(i).statut_traitement)).toEqual(['a_lire', 'a_lire'])
   })
 
   it('exception du lecteur → erreur, le passage continue', async () => {
@@ -547,11 +568,11 @@ describe('lireAvecClaude', () => {
   })
 
   it('notes de Claude dans le payload publié ; notes du robot seulement dans la lecture', async () => {
-    const m = await monter([{ pages: [AP[0].replace(' pour la campagne 2026-2027', '')] }], [ok(sortie({ notes: 'Le loup relève de l’arrêté ministériel.' }))])
+    const m = await monter([{ type: 'projet' }], [ok(sortie({ notes: 'Le loup relève de l’arrêté ministériel.' }))])
     await m.lancer()
     const p = m.depot.etat.propositions[0]
     expect(p.payload.notes).toBe('Le loup relève de l’arrêté ministériel.')
-    expect(p.lecture.notes).toMatch(/^Le loup relève de l’arrêté ministériel\.\n.*saison/)
+    expect(p.lecture.notes).toMatch(/^Le loup relève de l’arrêté ministériel\.\n.*projet lu comme signé/)
   })
 
   it('décision publie_note comptée à part', async () => {
@@ -586,14 +607,6 @@ describe('lireAvecClaude', () => {
     const stats = await m.lancer({ echeance: new Date(NOW.getTime() - 1) })
     expect(stats).toMatchObject({ traites: 0, arretPrecoce: true })
     expect(m.lecteur.requetes).toHaveLength(0)
-  })
-
-  it('projet dont la proposition est en attente (C1 non vérifié) : jamais de raccourci, lecture complète', async () => {
-    const m = await monter([{ type: 'projet', pages: PROJET, statut: 'propose' }, {}], [ok(sortie())])
-    m.depot.etat.propositions.push({ id: 'p0', document_id: 'doc-1', departement: '54', saison: '2026-2027', type_acte: 'projet', decision: 'en_attente', annulee_le: null, created_at: '2026-05-01T00:00:00Z', payload: { periodes: [P1, P2] } } as any)
-    await m.lancer()
-    expect(m.lecteur.requetes[0].texte).toContain('mode complet')
-    expect(m.depot.etat.propositions[1]).toMatchObject({ mode: 'complet', c1: { ok: true } })
   })
 
   it('erreur de plus de 2 000 caractères : le compteur de tentatives survit à la troncature', async () => {

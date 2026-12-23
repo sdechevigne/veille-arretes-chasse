@@ -647,12 +647,14 @@ describe('datesGenerales — mentions de renvoi exclues, valeur unique (R61)', (
     expect([...g.ouvertures]).toEqual(['2026-09-27'])
     expect([...g.clotures]).toEqual([])
   })
-  it('deux ouvertures générales réellement différentes → renvoi refusé, date_absente « dates générales ambiguës (2 valeurs) »', () => {
+  it('deux ouvertures générales réellement différentes → renvoi refusé, jamais levable (« dates générales ambiguës (2 valeurs) »)', () => {
     const texte = "Article 1 : l'ouverture générale est fixée au 27 septembre 2026.\nArticle 2 : en zone de montagne, l'ouverture générale est fixée au 13 septembre 2026."
       + "\nArticle 4 : faisan : de l'ouverture générale au 31 janvier 2027."
     const r = verifierPreuves(lecture([periode({ citation: "faisan : de l'ouverture générale au 31 janvier 2027", page: 1, espece_code: 'faisan', date_ouverture: '2026-09-27', date_fermeture: '2027-01-31' })]), [page(1, texte)], SAISON)
-    expect(r.echecs).toEqual([{ page: 1, nature: 'date_absente', detail: "période 1 (faisan) : date d'ouverture 2026-09-27 absente de la citation (dates générales ambiguës (2 valeurs))" }])
+    expect(r.echecs).toEqual([{ page: 1, nature: 'date_ecartee', detail: "période 1 (faisan) : date d'ouverture 2026-09-27 absente de la citation (dates générales ambiguës (2 valeurs))" }])
     expect(r.notes).toEqual([])
+    // Refusé pour de bon : une lecture sur image concordante ne choisirait pas mieux entre les deux dates.
+    expect(r.echecs.some(levableSurImage)).toBe(false)
   })
 })
 
@@ -731,6 +733,19 @@ describe('verifierPreuves — tableau lu en colonnes (R61)', () => {
       const { pages } = JSON.parse(readFileSync(new URL(`./__fixtures__/${f}`, import.meta.url), 'utf8')) as { pages: PageTexte[] }
       expect(pages.filter(p => tableauEnColonnes(normaliser(p.texte))).map(p => `${f} p${p.n}`)).toEqual([])
     }
+  })
+  it('citation simple taillée dans la rangée des espèces : refusée (les dates sont celles d’une autre colonne)', () => {
+    const texte = 'Sanglier Chevreuil Cerf\n01/06/2026 28/02/2027 01/06/2026 31/01/2027 01/09/2026 28/02/2027'
+    const r = verifierPreuves(lecture([periode({ citation: 'Cerf\n01/06/2026 28/02/2027', page: 1, espece_code: 'cerf', sous_type: 'cerf_elaphe', date_ouverture: '2026-06-01', date_fermeture: '2027-02-28' })]), [page(1, texte)], SAISON)
+    expect(r.echecs.map(e => e.nature)).toEqual(['tableau_colonnes'])
+  })
+  it('année déduite : une date que la citation écrit avec son année ne se rend pas sous une autre année', () => {
+    const texte = 'Article 3 : le chevreuil est chassé à l’approche du 1er juin 2026 au 14 août 2026.'
+    const p = (o: object) => periode({ citation: 'le chevreuil est chassé à l’approche du 1er juin 2026 au 14 août 2026', page: 1, espece_code: 'chevreuil', date_ouverture: '2027-06-01', date_fermeture: '2027-08-14', ...o })
+    const r = verifierPreuves(lecture([{ ...p({}), preuve: { ...p({}).preuve, annee_deduite: true } }]), [page(1, texte)], SAISON)
+    expect(r.ok).toBe(false); expect(r.echecs.map(e => e.nature)).toEqual(['date_ecartee', 'date_ecartee']); expect(r.echecs.some(levableSurImage)).toBe(false)
+    const juste = p({ date_ouverture: '2026-06-01', date_fermeture: '2026-08-14' })
+    expect(verifierPreuves(lecture([{ ...juste, preuve: { ...juste.preuve, annee_deduite: true } }]), [page(1, texte)], SAISON).ok).toBe(true)
   })
   it('citation simple (une espèce, deux dates) sur une telle page : non concernée', () => {
     const texte = `${COLONNES}\nArticle 5 : le renard est chassé du 1er juin 2026 au 31 mars 2027.`

@@ -50,7 +50,7 @@ export interface Article { numero: string | null; titre: string; pageDebut: numb
 /** Proposition soumise à `robot_soumettre_proposition` (contrat partagé, README phase 3). */
 export interface PropositionRobot {
   document_id: string; departement: string; saison: string
-  mode: 'complet' | 'difference' | 'script_projet_signe'
+  mode: 'complet' | 'difference'
   type_acte: 'projet' | 'annuel' | 'modificatif' | 'esod'
   payload: PayloadCore
   acte: { numero: string | null; date: string | null; objet: string }

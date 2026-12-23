@@ -14,12 +14,12 @@ describe('lireEnv — variables optionnelles opencode / Manta', () => {
     expect(env.opencode).toBeUndefined(); expect(env.manta).toBeUndefined()
   })
   it('opencode local : URL et mot de passe', () => {
-    poser({ VEILLE_OPENCODE_URL: ' http://127.0.0.1:4197 ', VEILLE_OPENCODE_PASSWORD: 'pw' })
-    expect(lireEnv().opencode).toEqual({ url: 'http://127.0.0.1:4197', motDePasse: 'pw' })
+    poser({ VEILLE_OPENCODE_URL: ' http://127.0.0.1:4197 ', VEILLE_OPENCODE_PASSWORD: 'pw', VEILLE_MODELE_OPUS: ' claude-opus-suivant ' })
+    expect(lireEnv().opencode).toEqual({ url: 'http://127.0.0.1:4197', motDePasse: 'pw', modeles: { sonnet: undefined, opus: 'claude-opus-suivant' } })
   })
   it('opencode local : mot de passe facultatif', () => {
     poser({ VEILLE_OPENCODE_URL: 'http://127.0.0.1:4197' })
-    expect(lireEnv().opencode).toEqual({ url: 'http://127.0.0.1:4197', motDePasse: undefined })
+    expect(lireEnv().opencode).toEqual({ url: 'http://127.0.0.1:4197', motDePasse: undefined, modeles: { sonnet: undefined, opus: undefined } })
   })
   it('opencode local : sans URL, le mot de passe seul ne suffit pas', () => {
     poser({ VEILLE_OPENCODE_PASSWORD: 'pw' })

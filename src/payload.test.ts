@@ -151,6 +151,13 @@ describe('validerVocabulaire', () => {
     expect(validerVocabulaire(p)).toEqual(['statut "signe" mais date_signature absente', 'url_source absente', 'aucune periode datee'])
   })
 
+  it('adresse de la source : https exigé (contrainte de la table des arrêtés)', () => {
+    const p = sain(); p.arrete.url_source = 'http://www.fdc88.fr/arrete.pdf'
+    expect(validerVocabulaire(p)).toEqual(['url_source non https: "http://www.fdc88.fr/arrete.pdf"'])
+    p.arrete.url_source = 'https://www.fdc88.fr/arrete.pdf'
+    expect(validerVocabulaire(p)).toEqual([])
+  })
+
   it('bloc preuve (strict + signé) : champs incohérents ou vides', () => {
     const p = sain(); p.preuve = { code_detecte: '80', dept_detecte: '', millesime_detecte: '2025-2026', signature_detectee: ' ', extrait_source: '' }
     expect(validerVocabulaire(p)).toEqual([

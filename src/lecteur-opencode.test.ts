@@ -97,6 +97,11 @@ describe('creerLecteurOpencode', () => {
   it('noms de modèles V2 : Sonnet et Opus 5.5', () => {
     expect(MODELES_OPENCODE).toEqual({ sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' })
   })
+  it('modèles remplaçables par la configuration (variables VEILLE_MODELE_*)', async () => {
+    const { f, appels } = fauxOpencode([() => reussi('{"a": 1}')])
+    await creerLecteurOpencode({ url: 'http://x', modeles: { sonnet: 'claude-sonnet-suivant' } }, f).lire(REQ)
+    expect(corps(appels[0]).model).toEqual({ providerID: 'anthropic', id: 'claude-sonnet-suivant' })
+  })
   it('joint les images en pièces data:image/png, dans l’ordre, et nomme leurs pages dans le texte', async () => {
     const { f, appels } = fauxOpencode([() => reussi('{"a": 1}')])
     await lecteur(f).lire({ ...REQ, images: [{ page: 3, png: Buffer.from('PNG3') }, { page: 7, png: Buffer.from('PNG7') }] })

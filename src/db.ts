@@ -24,13 +24,10 @@ export interface Depot {
   /** `saison` : posée seulement quand l'en-tête de l'acte contredit la saison donnée à la découverte. */
   majLecture(id: string, l: LectureMecanique & { texte_r2_key: string | null; saison?: string }): Promise<void>
   marquerErreur(id: string, message: string): Promise<void>
-  /** Documents à lire par Claude : `a_lire` (ordre de découverte), puis erreurs de lecture Claude rejouables (> 24 h, < 3 tentatives).
+  /** Documents à lire par Claude : `a_lire` (ordre de découverte), puis erreurs de lecture Claude rejouables (> 20 h, < 3 tentatives).
    *  `departements` (non vide) restreint la file avant la limite. */
   documentsALire(limite: number, maintenant?: Date, departements?: string[]): Promise<DocumentEnBase[]>
   versionPubliee(departement: string, saison: string): Promise<VersionPubliee>
-  /** Dernière proposition `projet` du couple non annulée et validée (DECISIONS_PROJET_FIABLES : C1 passé ou relu par un humain) :
-   *  texte de son document et périodes. Le raccourci projet → signé ne réutilise jamais une lecture en attente. */
-  propositionProjet(departement: string, saison: string): Promise<{ texte_r2_key: string; periodes: PeriodePayload[] } | null>
   soumettre(p: PropositionRobot): Promise<ResultatSoumission>
   /** Une proposition non annulée existe pour ce document (soumission enregistrée malgré une réponse en échec). */
   propositionExiste(documentId: string): Promise<boolean>
@@ -49,7 +46,8 @@ const TAILLE_LOT_IN = 100 // taille max d'une liste .in() (limite d'URL)
 export const PREFIXE_ERREUR_LECTURE = 'lecture claude :'
 export const PREFIXE_ERREUR_MECANIQUE = 'lecture mécanique :'
 export const TENTATIVES_MAX = 3
-const DELAI_REJEU_MS = 24 * 3600e3
+// 20 h et non 24 : le passage nocturne part à heure fixe ; à 24 h pile, l'erreur de la veille (02 h 35) ne serait rejouée que deux nuits plus tard.
+const DELAI_REJEU_MS = 20 * 3600e3
 /** Nombre de tentatives déjà faites pour une étape (préfixe du message), lu dans le message d'erreur (`… (tentative N)`). */
 export function tentativesLecture(erreur: string | null | undefined, prefixe: string = PREFIXE_ERREUR_LECTURE): number {
   if (!erreur?.startsWith(prefixe)) return 0
@@ -59,8 +57,6 @@ export function tentativesLecture(erreur: string | null | undefined, prefixe: st
 const rejouable = (d: Pick<DocumentEnBase, 'erreur'>) => tentativesLecture(d.erreur) > 0 && tentativesLecture(d.erreur) < TENTATIVES_MAX
 const COLONNES_PERIODE = 'id, espece_code, sous_type, date_ouverture, date_fermeture, mode_chasse, restriction_dates, source_article, zone_libelle, zone_geojson'
 
-/** Décisions d'une proposition `projet` réutilisable par le raccourci projet → signé (C1 jamais re-vérifié dans ce mode). */
-export const DECISIONS_PROJET_FIABLES = ['publie', 'publie_note', 'valide_humain', 'corrige_humain'] as const
 /** Longueur maximale du motif enregistré dans `arretes_documents.erreur`. */
 export const ERREUR_MAX = 2000
 /** Message d'erreur d'une étape, avec son numéro de tentative en suffixe (relu par `tentativesLecture`). */
@@ -137,14 +133,6 @@ export function creerDepotSupabase(url: string, serviceRoleKey: string): Depot {
       const periodes = await toutesLesPages<PeriodePubliee>('versionPubliee/periodes', (de, a) => sb.from('periodes_chasse').select(COLONNES_PERIODE).eq('arrete_id', arrete.id).order('id').range(de, a))
       return { arrete, periodes }
     },
-    async propositionProjet(departement, saison) {
-      const { data: prop, error } = await sb.from('arretes_propositions').select('document_id, payload').eq('departement', departement).eq('saison', saison)
-        .eq('type_acte', 'projet').is('annulee_le', null).in('decision', DECISIONS_PROJET_FIABLES).order('created_at', { ascending: false }).limit(1).maybeSingle(); lancer('propositionProjet', error)
-      if (!prop) return null
-      // Document disparu ou sans texte : pas de raccourci (lecture complète).
-      const { data: doc, error: e2 } = await sb.from('arretes_documents').select('texte_r2_key').eq('id', prop.document_id).maybeSingle(); lancer('propositionProjet/document', e2)
-      return doc?.texte_r2_key ? { texte_r2_key: doc.texte_r2_key, periodes: prop.payload?.periodes ?? [] } : null
-    },
     async soumettre(p) { const { data, error } = await sb.rpc('robot_soumettre_proposition', { p_proposition: p }); lancer('soumettre', error); return data },
     async propositionExiste(documentId) {
       const { count, error } = await sb.from('arretes_propositions').select('id', { count: 'exact', head: true }).eq('document_id', documentId).is('annulee_le', null)
@@ -183,12 +171,6 @@ export function creerDepotMemoire(): Depot & { etat: EtatMemoire } {
     async versionPubliee(departement, saison) {
       const v = etat.publiees.find(p => p.departement === departement && p.saison === saison)
       return v ? { arrete: v.arrete, periodes: v.periodes } : { arrete: null, periodes: [] }
-    },
-    async propositionProjet(departement, saison) {
-      const p = etat.propositions.filter(p => p.departement === departement && p.saison === saison && p.type_acte === 'projet' && p.annulee_le === null && (DECISIONS_PROJET_FIABLES as readonly string[]).includes(p.decision))
-        .sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
-      const cle = p && docDe(p.document_id)?.texte_r2_key
-      return cle ? { texte_r2_key: cle, periodes: p.payload.periodes } : null
     },
     // Miroir des refus d'entrée de la RPC ; décision simplifiée (C1 seul), jamais d'écriture (mode observation).
     async soumettre(p) {

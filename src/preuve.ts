@@ -152,15 +152,19 @@ const RE_SEPARATEUR_COLONNE = /^ (?:([\p{L}'-]{3,}) )?$/u
 /** Tableau extrait colonne par colonne (Ruling R61) : deux noms d'espèces différentes à la suite dans le texte normalisé,
  *  séparés d'un simple espace ou d'un seul mot qualificatif, sans date ni ponctuation entre eux (« Cerf Chevreuil Lièvre
  *  01/06/2026 … »). Une ligne espèce → dates ne peut alors plus être reconstituée. */
-export function tableauEnColonnes(t: string): boolean {
+export const tableauEnColonnes = (t: string): boolean => especesEnColonnes(t).length > 0
+
+/** Noms d'espèces pris dans une telle suite (positions dans le texte normalisé) : leurs dates sont dans une autre colonne. */
+export function especesEnColonnes(t: string): { debut: number; fin: number }[] {
   const occ = ESPECES_GLOBALES.flatMap(([code, re]) => [...t.matchAll(re)].map(m => ({ code, debut: m.index, fin: m.index + m[0].length })))
     .sort((a, b) => a.debut - b.debut)
-  return occ.some((o, i) => {
-    const s = occ[i + 1]
-    if (!s || s.code === o.code) return false
+  const suivie = (i: number): boolean => {
+    const o = occ[i], s = occ[i + 1]
+    if (!o || !s || s.code === o.code) return false
     const m = RE_SEPARATEUR_COLONNE.exec(t.slice(o.fin, s.debut))
     return !!m && !(m[1] && MOT_DE_LIAISON.test(m[1]))
-  })
+  }
+  return occ.filter((_, i) => suivie(i) || suivie(i - 1)).map(({ debut, fin }) => ({ debut, fin }))
 }
 
 const autreEspece = (t: string, espece: string): string | undefined =>
@@ -308,12 +312,16 @@ export function verifierPreuves(lecture: LectureClaude, pages: PageTexte[], sais
     const citee = normaliser(citation)
     const plusieursLignes = compterEspeces(citee) >= 2 && new Set(datesDe(citee, saison)).size > 2
     // Tableau lu en colonnes (Ruling R61) : preuve composée ou à plusieurs lignes, rattachement espèce / date impossible ; jamais levable.
-    if ((retenus.length || plusieursLignes || tableauEnColonnes(citee)) && (tableauEnColonnes(pageNormalisee) || tableauEnColonnes(citee))) {
+    // Idem pour une citation simple taillée dans la rangée des espèces (« Cerf » suivi des dates de la colonne voisine).
+    // Une citation en prose ailleurs sur la même page n'est pas concernée.
+    const cite = fragment(citation, trouvee.debut)
+    const colonnes = especesEnColonnes(pageNormalisee)
+    const dansLesColonnes = colonnes.some(e => e.debut < cite.fin && e.fin > cite.debut)
+    if (dansLesColonnes || ((retenus.length || plusieursLignes || tableauEnColonnes(citee)) && (colonnes.length > 0 || tableauEnColonnes(citee)))) {
       echouer('tableau_colonnes', `${prefixe}tableau lu en colonnes : rattachement espèce/date impossible`); return null
     }
     // Preuve composée : l'espèce ouvre la ligne de ses dates (R47, R50), règle appliquée aussi à une citation à plusieurs lignes ;
     // une preuve simple (sans extrait, une ligne) reste inchangée.
-    const cite = fragment(citation, trouvee.debut)
     const composee = (retenus.length || plusieursLignes) && motif ? preuveComposee(pageNormalisee, cite, retenus, motif, espece, saison) : null
     const ambigus = composee?.ambigus ?? new Map<Fragment, string>()
     for (const [e, raison] of ambigus) echouer('extrait_ambigu', `${prefixe}extrait « ${e.texte} » ${raison}`)
@@ -334,7 +342,12 @@ export function verifierPreuves(lecture: LectureClaude, pages: PageTexte[], sais
     const vues = verifiee.dates.map(cle)
     const ecartees = new Map([...verifiee.ecartees].map(([iso, raison]) => [cle(iso), raison]))
     const prefixe = `période ${i + 1} (${p.espece_code}) : `
+    // Une date que la preuve écrit avec son année se rend avec cette année : « année déduite » ne couvre que les dates écrites sans année.
+    const datees = datesPositionnees(normaliser(verifiee.texte), saison).filter(d => !d.anneeDeduite).map(d => d.iso)
     for (const [libelle, date, ouverture] of [["d'ouverture", p.date_ouverture, true], ['de fermeture', p.date_fermeture, false]] as const) {
+      if (annee_deduite && !datees.includes(date) && datees.some(d => d.slice(5) === date.slice(5))) {
+        echecs.push({ page, nature: 'date_ecartee', detail: `${prefixe}date ${libelle} ${date} : la citation écrit ce jour avec une autre année` }); continue
+      }
       if (vues.includes(cle(date))) continue
       // Date écrite dans la preuve mais refusée par la règle de ligne (Ruling R51) : jamais levable, et aucun renvoi ne la rattrape.
       const ecartee = ecartees.get(cle(date))
@@ -344,8 +357,8 @@ export function verifierPreuves(lecture: LectureClaude, pages: PageTexte[], sais
       const r = new Set(vues).size <= 1 ? renvoi(date, ouverture, verifiee.renvois, (generales ??= datesGenerales(pages, saison))) : null
       // Renvoi présent mais refusé par la règle de ligne (Ruling R52) : la date est écartée, pas absente.
       if (r?.ecarte) echecs.push({ page, nature: 'date_ecartee', detail: `${prefixe}date ${libelle} ${date} écartée (${r.ecarte})` })
-      // Dates générales à plusieurs valeurs (Ruling R61) : aucune ne peut être choisie, le renvoi est refusé.
-      else if (r?.ambigu) echecs.push({ page, nature: 'date_absente', detail: `${prefixe}date ${libelle} ${date} absente de la citation (dates générales ambiguës (${r.ambigu} valeurs))` })
+      // Dates générales à plusieurs valeurs (Ruling R61) : aucune ne peut être choisie, le renvoi est refusé (jamais levable sur image).
+      else if (r?.ambigu) echecs.push({ page, nature: 'date_ecartee', detail: `${prefixe}date ${libelle} ${date} absente de la citation (dates générales ambiguës (${r.ambigu} valeurs))` })
       else if (r) notes.push(`${prefixe}date ${libelle} ${date} = ${r.nom} (renvoi)`)
       else echecs.push({ page, nature: 'date_absente', detail: `${prefixe}date ${libelle} ${date} absente de la citation` })
     }
