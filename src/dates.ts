@@ -6,22 +6,32 @@ const MOIS_RE = MOIS.split('|').map(m => new RegExp(`^(?:${m})$`, 'i'))
 // « dernier jour de février [2027] » : le jour dépend du mois et de l'année, calculé dans dateIso. Jamais « avant-dernier jour »
 // (avec tiret, tiret typographique ou espace) ni « sous-dernier » : `\b` seul s'arrêterait entre le tiret et « dernier ».
 const DERNIER_JOUR = String.raw`(?<![-\u2010-\u2015])(?<!avant[\s\u2010-\u2015-]+)dernier\s+jour\s+(?:de\s+|d['’]\s*)`
-const FRAGMENT = new RegExp(String.raw`^(\d{1,2})(?:er|"|’|')?\s+(${MOIS})(?:\s+(20\d\d))?$|^(\d{2})[/-](\d{2})[/-](20\d\d)$|^${DERNIER_JOUR}(${MOIS})(?:\s+(20\d\d))?$`, 'i')
-const RE_DATES = new RegExp(String.raw`\b\d{1,2}(?:er|"|’|')?\s+(?:${MOIS})\b(?:\s+20\d\d\b)?|\b\d{2}[/-]\d{2}[/-]20\d\d\b|\b${DERNIER_JOUR}(?:${MOIS})\b(?:\s+20\d\d\b)?`, 'gi')
+// Marque d'ordinal après le jour, telle que l'écrivent les arrêtés et l'OCR : « 1er », « 1e », « 1° », « 1°" », « 1” », « 1* », « 1% ».
+const ORDINAL = String.raw`(?:er|e|[°º]["”“']?|["”“’'*%])?`
+// Date chiffrée : « 01/06/2026 », « 01.06.2026 », « 01-06-2026 », et l'année sur deux chiffres des tableaux (« 20/09/26 »).
+// Même séparateur des deux côtés ; l'année doit de toute façon être l'une des deux de la saison (dateIso).
+const CHIFFREE = String.raw`(\d{1,2})(?<sep>[/.-])(\d{1,2})\k<sep>(20\d\d|\d\d)`
+const CHIFFREE_SANS_GROUPE = String.raw`\d{1,2}(?<s>[/.-])\d{1,2}\k<s>(?:20\d\d|\d\d)`
+// Entre le jour, le mois et l'année, l'OCR colle parfois les mots (« 31janvier 2027 », « 1”avril 2027 ») : espace facultatif.
+const FRAGMENT = new RegExp(String.raw`^(\d{1,2})${ORDINAL}\s*(${MOIS})(?:\s*(20\d\d))?$|^${CHIFFREE}$|^${DERNIER_JOUR}(${MOIS})(?:\s+(20\d\d))?$`, 'i')
+const RE_DATES = new RegExp(String.raw`\b\d{1,2}${ORDINAL}\s*(?:${MOIS})(?![a-z])(?:\s*20\d\d\b)?|\b${CHIFFREE_SANS_GROUPE}\b|\b${DERNIER_JOUR}(?:${MOIS})\b(?:\s+20\d\d\b)?`, 'gi')
 
 export function dateIso(fragment: string, saison: string): { iso: string; anneeDeduite: boolean } | null {
   const s = /^(20\d\d)-(20\d\d)$/.exec(saison)
   const m = FRAGMENT.exec(fragment.trim())
   if (!s || !m || +s[2] !== +s[1] + 1) return null
   const an1 = +s[1], an2 = +s[2]
-  const nomMois = m[2] ?? m[7]
-  const mois = nomMois ? MOIS_RE.findIndex(re => re.test(nomMois)) + 1 : +m[5]
-  let annee = +(m[3] ?? m[6] ?? m[8] ?? 0)
+  const g = m.groups ?? {}
+  const nomMois = m[2] ?? m[8]
+  const mois = nomMois ? MOIS_RE.findIndex(re => re.test(nomMois)) + 1 : +m[6]
+  // Année sur deux chiffres : celle du siècle en cours (« 26 » = 2026).
+  const anneeChiffree = g.sep ? (m[7].length === 2 ? 2000 + +m[7] : +m[7]) : 0
+  let annee = +(m[3] ?? 0) || anneeChiffree || +(m[9] ?? 0)
   const anneeDeduite = !annee
   // Sans année : juin à décembre → première année (l'ouverture anticipée du 1er juin précède l'ouverture générale), janvier à mai → seconde.
   if (anneeDeduite) annee = mois >= 6 ? an1 : an2
   if (annee !== an1 && annee !== an2) return null
-  const jour = m[7] ? new Date(Date.UTC(annee, mois, 0)).getUTCDate() : +(m[1] ?? m[4])
+  const jour = m[8] ? new Date(Date.UTC(annee, mois, 0)).getUTCDate() : +(m[1] ?? m[4])
   const d = new Date(Date.UTC(annee, mois - 1, jour))
   if (mois < 1 || mois > 12 || d.getUTCFullYear() !== annee || d.getUTCMonth() !== mois - 1 || d.getUTCDate() !== jour) return null
   return { iso: d.toISOString().slice(0, 10), anneeDeduite }
@@ -29,7 +39,7 @@ export function dateIso(fragment: string, saison: string): { iso: string; anneeD
 
 // Jour nu suivi de « au <date> » (« du 1er au 15 septembre 2026 ») : il hérite du mois et de l'année de la date qui suit,
 // lue ensuite par RE_DATES (lookahead : rien n'est consommé).
-const JOUR_NU = String.raw`\b(\d{1,2})(?:er|"|’|')?\s+au\s+(?=\d{1,2}(?:er|"|’|')?\s+(${MOIS})\b(?:\s+(20\d\d)\b)?)`
+const JOUR_NU = String.raw`\b(\d{1,2})${ORDINAL}\s+au\s+(?=\d{1,2}${ORDINAL}\s*(${MOIS})\b(?:\s*(20\d\d)\b)?)`
 const RE_DATES_PLAGES = new RegExp(`${JOUR_NU}|${RE_DATES.source}`, 'gi')
 
 // Toutes les dates ISO valides du texte, dans l'ordre, avec leur position [debut, fin) ; jour nu : position du jour seul.

@@ -152,4 +152,14 @@ describe('premierePlage', () => {
     expect(premierePlage(' au 31 janvier 2027 sur le territoire', S)).toEqual({ debut: '2027-01-31', fin: null })
   })
   it('aucune date → null', () => { expect(premierePlage(' de la chasse.', S)).toBeNull() })
+  it('écritures des tableaux et de l’OCR : année sur deux chiffres, points, ordinal abîmé, mots collés', () => {
+    const lues = (t: string) => datesDe(normaliser(t), '2026-2027')
+    expect(lues('Faisan 13/09/26 | 31/01/27')).toEqual(['2026-09-13', '2027-01-31'])
+    expect(lues('15.09.2026 à 8 heures 15.01.2027 au soir')).toEqual(['2026-09-15', '2027-01-15'])
+    expect(lues('Du 1/07/2026 au 12/09/2026')).toEqual(['2026-07-01', '2026-09-12'])
+    expect(lues('1”avril 2027 31mai2027')).toEqual(['2027-04-01', '2027-05-31'])
+    expect(lues('Renard 1°" juin 2026, du 1“ juillet 2026, 1* août, 1e septembre 2026, 1% octobre 2026')).toEqual(['2026-06-01', '2026-07-01', '2026-08-01', '2026-09-01', '2026-10-01'])
+    // Année hors saison, séparateurs dépareillés, numéro d'article : rien.
+    expect(lues('art. 12.05.19, le 20-09/26, R. 424-8, 13/09/25')).toEqual([])
+  })
 })
