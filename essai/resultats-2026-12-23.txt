@@ -109,3 +109,13 @@ Durée médiane d'une lecture              71 s       165 s  (relecture sur imag
 
 Ce qui bloque encore : tableaux numérisés (espèce introuvable près de ses dates, tableau lu en colonnes), lectures texte / image
 divergentes (54), espèces de l'arrêté non rendues faute de citation conforme (145 cas sur un passage), date de signature en tampon.
+
+== Troisième mesure : consigne « une période lue clairement est toujours rendue » (65 arrêtés, 1 lecture) ==
+                                           avant (q1)   après (r1)
+Propositions produites                     48           60     (les 12 « signé sans date » ne sont plus perdues)
+Périodes rendues                           858          1286
+Espèces du calendrier publié non rendues   171          115
+Arrêtés sans aucune espèce manquante       10           25
+Part médiane du calendrier retrouvée       0,67         0,81
+Propositions aux preuves vertes            12           7      (attendu : les périodes ajoutées sont celles sans preuve conforme)
+Publiables par la base                     0            2
