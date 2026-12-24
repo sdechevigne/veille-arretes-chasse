@@ -15,7 +15,7 @@ if (prep.document?.statut_traitement !== 'a_lire') process.exit(0)
 const depot = creerDepotMemoire(); depot.etat.documents.push(structuredClone(prep.document))
 const appels: object[] = []; const journal: string[] = []
 const t0 = Date.now()
-const stats = await lireAvecClaude({ depot, archive: archiveDisque(), lecteur: lecteurCli(appels), consigne: chargerConsigne(), noms: NOMS, log: l => journal.push(l) }, { limite: 1 })
+const stats = await lireAvecClaude({ depot, archive: archiveDisque(), lecteur: lecteurCli(appels), consigne: chargerConsigne(), noms: NOMS, log: l => journal.push(l) }, { limite: 1, lectures: +(process.env.ESSAI_LECTURES ?? 1) })
 const doc = depot.etat.documents[0]; const p = depot.etat.propositions[0]
 writeFileSync(cible, JSON.stringify({ dep, passage, ms: Date.now() - t0, stats, journal, appels, statut: doc.statut_traitement, erreur: doc.erreur, proposition: p ?? null }, null, 1))
 console.log([dep, passage, Math.round((Date.now() - t0) / 1000) + 's', doc.statut_traitement, p ? `${p.payload?.periodes?.length ?? '?'} périodes` : '', p ? `c1=${p.c1.ok}` : '', (doc.erreur ?? '').slice(0, 100), appels.length + ' appel(s)'].join('\t'))

@@ -10,7 +10,9 @@ import { consoliderPeriodes, deptDetecte, payloadDe, zonesNonReprises, type Mode
 import { controlerC1, enPanne, panne, type Lu } from './controle-c1.ts'
 import { ImageAbsente, pagesSansImage } from './images-pages.ts'
 import type { PeriodePubliee } from './difference.ts'
-import type { PageTexte, PropositionRobot, ResultatSoumission } from './types.ts'
+import type { PageTexte, PeriodeLue, PropositionRobot, ResultatSoumission } from './types.ts'
+import { accorderLectures } from './accord.ts'
+import { verifierPreuves } from './preuve.ts'
 
 export interface DepsLectureClaude {
   depot: Depot; archive: Archive; lecteur: Lecteur
@@ -23,6 +25,9 @@ export interface OptionsLectureClaude {
   limite: number; echeance?: Date; departements?: string[]
   /** Plafond de tokens du passage (entrée, sortie et cache confondus) : atteint → arrêt avant le document suivant. */
   budgetTokens?: number
+  /** Nombre de lectures indépendantes du texte par document (défaut 1). À 3, seules les périodes données par au moins deux
+   *  lectures sont retenues ; les autres sont listées dans le contrôle C1, qui reste alors rouge. */
+  lectures?: number
 }
 export interface StatsLectureClaude {
   traites: number; publie: number; publieNote: number; enAttente: number;
@@ -66,7 +71,7 @@ export async function lireAvecClaude(deps: DepsLectureClaude, o: OptionsLectureC
     }
     let r: ResultatSoumission | null
     try {
-      r = await lireDocument(deps, doc, stats, log)
+      r = await lireDocument(deps, doc, stats, log, o.lectures ?? 1)
     } catch (e) {
       if (e instanceof QuotaAtteint) { stats.arretQuota = true; log(`quota Claude atteint : passage arrêté (${e.message})`); break }
       if (e instanceof ImageAbsente) { stats.attenteImages++; log(`${doc.departement} en attente d’images : ${e.message}, document laissé à lire`); continue }
@@ -99,7 +104,7 @@ export function messageErreur(message: string, tentative: number): string {
   return messageTentative(PREFIXE_ERREUR_LECTURE, message, tentative)
 }
 
-async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats: StatsLectureClaude, log: (l: string) => void): Promise<ResultatSoumission | null> {
+async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats: StatsLectureClaude, log: (l: string) => void, nbLectures = 1): Promise<ResultatSoumission | null> {
   const { depot } = deps; const dept = doc.departement; const saison = doc.saison; const type = doc.type_detecte
   // Sans lecture possible (pas une panne rejouable) : en attente d'un opérateur, aucun appel Claude (même sortie, plus bas,
   // pour un payload refusé par la validation).
@@ -158,7 +163,26 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
     await depot.marquerIgnore(doc.id, 'ponctuel sans effet sur les dates', { numero: acte.numero, date: acte.date, objet: acte.objet })
     stats.ignores++; log(`${dept} ignoré : ponctuel (${acte.objet})`); return null
   }
-  const { lu, c1: c1Preuves, doubleLecture, lecturesImage } = await controlerC1(deps, doc, pages, d, await lire(d.texte), appeler, notes)
+  // Lectures indépendantes du même texte : seules les périodes sur lesquelles une majorité s'accorde sont retenues.
+  // Une lecture supplémentaire en panne est ignorée (tracée) ; il en faut au moins deux pour parler d'accord.
+  let premiere = await lire(d.texte)
+  let isolees: string[] = []
+  if (nbLectures > 1) {
+    const lectures = [premiere.sortie]
+    for (let i = 1; i < nbLectures; i++) {
+      const r = await appeler({ modele: 'sonnet', texte: d.texte })
+      if (enPanne(r)) notes.push(`lecture ${i + 1} sur ${nbLectures} impossible : ${panne(r)}`); else lectures.push(r.sortie)
+    }
+    if (lectures.length > 1) {
+      const prouvee = (p: PeriodeLue) => verifierPreuves({ ...premiere.sortie, periodes: [p], suppressions: [] }, pages, saison).ok
+      const accord = accorderLectures(lectures, prouvee)
+      premiere = { ...premiere, sortie: accord.sortie }
+      isolees = accord.isolees.map(l => `lecture isolée, non retenue : ${l}`)
+      notes.push(`${lectures.length} lectures du texte : ${accord.unanimes} période(s) unanime(s), ${accord.majoritaires} majoritaire(s), ${accord.isolees.length} isolée(s)`)
+    } else notes.push('une seule lecture du texte aboutie : aucun accord possible')
+  }
+  const { lu, c1: c1Lectures, doubleLecture, lecturesImage } = await controlerC1(deps, doc, pages, d, premiere, appeler, notes)
+  const c1Preuves = isolees.length ? { ok: false, details: [...c1Lectures.details, ...isolees] } : c1Lectures
   const acte = { ...lu.sortie.acte }
   // Date d'un acte non signé : simple repère d'historique. Illisible, elle est écartée plutôt que de faire échouer l'enregistrement.
   if (acte.date !== null && !acte.signe && !dateValide(acte.date)) { notes.push(`date de l'acte illisible écartée (« ${acte.date} »)`); acte.date = null }

@@ -42,6 +42,12 @@ const budgetTokensOpt = (): number | undefined => {
   if (!Number.isInteger(n) || n <= 0) { console.error('--budget-tokens doit être un entier strictement positif'); process.exit(2) }
   return n
 }
+/** `--lectures n` (1 à 5) : lectures indépendantes du texte par document ; absent → 3 (accord de deux lectures sur trois). */
+const lecturesOpt = (): number => {
+  const n = +(opt('lectures') ?? 3)
+  if (!Number.isInteger(n) || n < 1 || n > 5) { console.error('--lectures doit être un entier de 1 à 5'); process.exit(2) }
+  return n
+}
 /** `--departements 24,50` → codes en majuscules ; absent → undefined (tous). */
 const departementsOpt = () => opt('departements')?.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
 /** `--limite n` (entier > 0), `defaut` si absent. */
@@ -53,7 +59,7 @@ const limiteOpt = (defaut: number) => {
 const log = (l: string) => console.log(l)
 /** Journal sur stderr : commandes dont stdout ne porte que le JSON final (lu par le workflow). */
 const logErr = (l: string) => console.error(l)
-const USAGE = 'usage: veille <collecter|lire|images-pages|lire-claude|dossier|notifier|bilan|amorcer> [--departements 24,50] [--sans-proxy] [--sortie-france] [--limite N] [--budget-min N] [--budget-tokens N] [--fichier f.json] [--saison 2026-2027] [--id uuid] [--notifier] [--etat etat/dernier-bilan.json]'
+const USAGE = 'usage: veille <collecter|lire|images-pages|lire-claude|dossier|notifier|bilan|amorcer> [--departements 24,50] [--sans-proxy] [--sortie-france] [--limite N] [--budget-min N] [--budget-tokens N] [--lectures N] [--fichier f.json] [--saison 2026-2027] [--id uuid] [--notifier] [--etat etat/dernier-bilan.json]'
 const RE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 const clientSupabase = (env: Env) => createClient(env.supabaseUrl, env.serviceRoleKey, { auth: { persistSession: false } }) as any
@@ -111,7 +117,7 @@ async function lireClaude(env: Env) {
   const stats = await lireAvecClaude({
     depot: creerDepotSupabase(env.supabaseUrl, env.serviceRoleKey), archive: creerArchiveR2(env.r2), lecteur: creerLecteurOpencode(env.opencode),
     consigne, noms: await nomsDepartements(sb), log: logErr,
-  }, { limite, echeance, departements, budgetTokens })
+  }, { limite, echeance, departements, budgetTokens, lectures: lecturesOpt() })
   // Reste de la file (message de quota ou de budget) : information d'appoint, son échec n'invalide pas le passage.
   let restantsALire: number | undefined
   if (stats.arretQuota || stats.arretBudget) {

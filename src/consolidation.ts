@@ -63,6 +63,14 @@ const entrees = (s: LectureClaude): Entree[] => construirePayload({
   // Ordre total et stable : clé puis attributs secondaires (comparaison de chaînes, sans dépendre de l'ordre de lecture).
   .sort((x, y) => (x.cle < y.cle ? -1 : x.cle > y.cle ? 1 : x.secondaire < y.secondaire ? -1 : x.secondaire > y.secondaire ? 1 : 0))
 
+const ACTE_VIDE = { numero: null, date: null, objet: '', signe: false, departement_lu: null, saison_lue: null }
+/** Clé comparable d'une seule période lue (même normalisation que `comparerLectures`). */
+export const clePeriode = (p: LectureClaude['periodes'][number]): string =>
+  entrees({ acte: ACTE_VIDE, periodes: [p], suppressions: [], notes: '', pages_illisibles: [] })[0]?.cle
+  ?? JSON.stringify([p.espece_code, p.sous_type ?? null, modeDe(p), p.date_ouverture, p.date_fermeture])
+/** Libellé lisible d'une clé de période. */
+export const libellePeriode = (cle: string): string => libelle(cle)
+
 const libelle = (cle: string): string => {
   const [espece, sousType, mode, ouverture, fermeture] = JSON.parse(cle) as (string | null)[]
   return `${espece}${sousType ? ` ${sousType}` : ''} ${mode} ${ouverture}→${fermeture}`

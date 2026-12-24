@@ -51,7 +51,7 @@ async function monter(docs: DocTest[], reponses: (ReponseLecture | Error)[]) {
   const images: number[] = []; const lireArchive = archive.lire.bind(archive)
   archive.lire = async cle => { const m = /\.page-(\d+)\.png$/.exec(cle); if (m) images.push(+m[1]); return lireArchive(cle) }
   const journal: string[] = []
-  const lancer = (o: { echeance?: Date; limite?: number; departements?: string[]; budgetTokens?: number } = {}) => lireAvecClaude({ depot, archive, lecteur, consigne: CONSIGNE, noms: NOMS, now: () => NOW, log: l => { journal.push(l) } }, { limite: 10, ...o })
+  const lancer = (o: { echeance?: Date; limite?: number; departements?: string[]; budgetTokens?: number; lectures?: number } = {}) => lireAvecClaude({ depot, archive, lecteur, consigne: CONSIGNE, noms: NOMS, now: () => NOW, log: l => { journal.push(l) } }, { limite: 10, ...o })
   const doc = (i: number) => depot.etat.documents[i] as any
   return { depot, archive, lecteur, images, journal, lancer, doc }
 }
@@ -540,6 +540,32 @@ describe('lireAvecClaude', () => {
     await m.lancer()
     expect(m.depot.etat.propositions[0].payload.arrete).toMatchObject({ statut: 'en_attente_signature', date_signature: null })
     expect(m.depot.etat.propositions[0].lecture.notes).toContain('hors de la campagne')
+  })
+
+  it('trois lectures concordantes : une proposition, C1 vert, accord tracé', async () => {
+    const m = await monter([{}], [ok(sortie()), ok(sortie()), ok(sortie())])
+    expect(await m.lancer({ lectures: 3 })).toMatchObject({ traites: 1, publie: 1 })
+    expect(m.lecteur.requetes).toHaveLength(3)
+    const p = m.depot.etat.propositions[0]
+    expect(p.c1.ok).toBe(true)
+    expect(p.lecture.notes).toContain('3 lectures du texte : 2 période(s) unanime(s), 0 majoritaire(s), 0 isolée(s)')
+  })
+
+  it('trois lectures : la période oubliée par une seule est retenue, celle vue une seule fois bloque le C1', async () => {
+    const isolee = { ...P2, date_fermeture: '2027-01-15' }
+    const m = await monter([{}], [ok(sortie({ periodes: [P1, isolee] })), ok(sortie()), ok(sortie())])
+    await m.lancer({ lectures: 3 })
+    const p = m.depot.etat.propositions[0]
+    expect(p.payload.periodes).toHaveLength(2)
+    expect(p.payload.periodes.map((x: { date_fermeture: string }) => x.date_fermeture)).not.toContain('2027-01-15')
+    expect(p.c1.ok).toBe(false)
+    expect(p.c1.details.join(' ')).toMatch(/lecture isolée, non retenue : .*2027-01-15 \(1 lecture sur 3\)/)
+  })
+
+  it('trois lectures demandées, deux en panne : lecture unique gardée, tracée', async () => {
+    const m = await monter([{}], [ok(sortie()), echec('timeout'), echec('schema')])
+    await m.lancer({ lectures: 3 })
+    expect(m.depot.etat.propositions[0].lecture.notes).toContain('une seule lecture du texte aboutie')
   })
 
   it('erreur de lecture ancienne : relue, le compteur de tentatives avance', async () => {
