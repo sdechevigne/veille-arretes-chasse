@@ -551,15 +551,15 @@ describe('lireAvecClaude', () => {
     expect(p.lecture.notes).toContain('3 lectures du texte : 2 période(s) unanime(s), 0 majoritaire(s), 0 isolée(s)')
   })
 
-  it('trois lectures : la période oubliée par une seule est retenue, celle vue une seule fois bloque le C1', async () => {
+  it('trois lectures : la période vue une seule fois est gardée, signalée, et bloque le C1', async () => {
     const isolee = { ...P2, date_fermeture: '2027-01-15' }
-    const m = await monter([{}], [ok(sortie({ periodes: [P1, isolee] })), ok(sortie()), ok(sortie())])
+    // 4e réponse : la relance Opus que déclenche la preuve fausse de la période isolée (ici en panne).
+    const m = await monter([{}], [ok(sortie({ periodes: [P1, isolee] })), ok(sortie()), ok(sortie()), echec('timeout')])
     await m.lancer({ lectures: 3 })
     const p = m.depot.etat.propositions[0]
-    expect(p.payload.periodes).toHaveLength(2)
-    expect(p.payload.periodes.map((x: { date_fermeture: string }) => x.date_fermeture)).not.toContain('2027-01-15')
+    expect(p.payload.periodes).toHaveLength(3)
     expect(p.c1.ok).toBe(false)
-    expect(p.c1.details.join(' ')).toMatch(/lecture isolée, non retenue : .*2027-01-15 \(1 lecture sur 3\)/)
+    expect(p.c1.details.join(' ')).toMatch(/période à vérifier, lectures en désaccord : .*2027-01-15 \(1 lecture sur 3\)/)
   })
 
   it('trois lectures demandées, deux en panne : lecture unique gardée, tracée', async () => {

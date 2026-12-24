@@ -1,0 +1,18 @@
+Essai de la triple lecture (2026-12-24) : 65 arrêtés, une lecture (r1) contre trois lectures avec majorité (t1).
+
+                                           1 lecture    3 lectures (majorité stricte)
+Propositions                               60           60
+Périodes rendues                           1286         1227
+Espèces du calendrier publié non rendues   115          139
+Arrêtés sans espèce manquante              25           23
+Part médiane du calendrier retrouvée       0,81         0,76
+Propositions aux preuves vertes            7            5
+Publiables par la base                     2            0
+Durée médiane par arrêté                   158 s        286 s
+
+Lignes écartées par la majorité : 184. Dont 128 ne différaient que par le mode de chasse (mêmes dates), et 56 par les dates ;
+sur ces 56, 32 figurent au calendrier publié (écartées à tort) et 24 non.
+
+Conclusion : la majorité stricte n'apporte rien et retire des lignes justes. Règle changée ensuite (non remesurée sur un passage
+complet ; estimation hors ligne : part médiane 0,80, 126 espèces manquantes) : tout est gardé, les désaccords de dates sont listés
+à vérifier, un mode différent n'est qu'une note. Option --lectures laissée à 1 par défaut.

@@ -18,18 +18,24 @@ describe('accorderLectures', () => {
     expect(a).toMatchObject({ unanimes: 2, majoritaires: 0, isolees: [] })
     expect(a.sortie.periodes).toHaveLength(2)
   })
-  it('retient une période oubliée par une lecture sur trois, écarte une date vue une seule fois', () => {
+  it('garde tout : la période oubliée par une lecture, et celle vue une seule fois, signalée', () => {
     const autreDate = p('lievre', '2026-09-27', '2026-12-06')
     const a = accorderLectures([lecture([SANGLIER, autreDate]), lecture([SANGLIER, LIEVRE]), lecture([LIEVRE])])
-    expect(a.sortie.periodes.map(x => x.espece_code).sort()).toEqual(['lievre', 'sanglier'])
-    expect(a.sortie.periodes.find(x => x.espece_code === 'lievre')!.date_ouverture).toBe('2026-09-20')
+    expect(a.sortie.periodes).toHaveLength(3)
     expect(a).toMatchObject({ unanimes: 0, majoritaires: 2 })
-    expect(a.isolees).toEqual(['lievre tous_modes 2026-09-27→2026-12-06 (1 lecture sur 3)'])
+    expect(a.isolees).toEqual(['lievre 2026-09-27→2026-12-06 (1 lecture sur 3)'])
   })
-  it('deux lectures : il faut les deux', () => {
+  it('deux lectures : ce que l’une seule donne est signalé', () => {
     const a = accorderLectures([lecture([SANGLIER, LIEVRE]), lecture([SANGLIER])])
+    expect(a.sortie.periodes).toEqual([SANGLIER, LIEVRE])
+    expect(a.isolees).toEqual(['lievre 2026-09-20→2026-12-06 (1 lecture sur 2)'])
+  })
+  it('mode de chasse différent, mêmes dates : accord, simple note', () => {
+    const battue = { ...SANGLIER, mode_chasse: 'battue' }
+    const a = accorderLectures([lecture([SANGLIER]), lecture([battue]), lecture([SANGLIER])])
+    expect(a).toMatchObject({ unanimes: 1, isolees: [] })
     expect(a.sortie.periodes).toEqual([SANGLIER])
-    expect(a.isolees).toHaveLength(1)
+    expect(a.modesDifferents).toEqual(['sanglier 2026-06-01→2027-02-28 : tous_modes / battue (retenu : tous_modes)'])
   })
   it('préfère la lecture dont la preuve tient', () => {
     const bonne = p('sanglier', '2026-06-01', '2027-02-28', 'bonne')

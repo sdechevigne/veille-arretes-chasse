@@ -42,9 +42,9 @@ const budgetTokensOpt = (): number | undefined => {
   if (!Number.isInteger(n) || n <= 0) { console.error('--budget-tokens doit être un entier strictement positif'); process.exit(2) }
   return n
 }
-/** `--lectures n` (1 à 5) : lectures indépendantes du texte par document ; absent → 3 (accord de deux lectures sur trois). */
+/** `--lectures n` (1 à 5) : lectures indépendantes du texte par document ; absent → 1 (l'essai du 2026-12-24 n'a pas montré de gain à 3). */
 const lecturesOpt = (): number => {
-  const n = +(opt('lectures') ?? 3)
+  const n = +(opt('lectures') ?? 1)
   if (!Number.isInteger(n) || n < 1 || n > 5) { console.error('--lectures doit être un entier de 1 à 5'); process.exit(2) }
   return n
 }

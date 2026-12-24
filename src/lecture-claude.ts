@@ -25,8 +25,8 @@ export interface OptionsLectureClaude {
   limite: number; echeance?: Date; departements?: string[]
   /** Plafond de tokens du passage (entrée, sortie et cache confondus) : atteint → arrêt avant le document suivant. */
   budgetTokens?: number
-  /** Nombre de lectures indépendantes du texte par document (défaut 1). À 3, seules les périodes données par au moins deux
-   *  lectures sont retenues ; les autres sont listées dans le contrôle C1, qui reste alors rouge. */
+  /** Nombre de lectures indépendantes du texte par document (défaut 1). Au-delà, toutes les périodes lues sont gardées ; celles
+   *  qu'une minorité de lectures donne sont listées dans le contrôle C1, qui reste alors rouge (src/accord.ts). */
   lectures?: number
 }
 export interface StatsLectureClaude {
@@ -163,7 +163,7 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
     await depot.marquerIgnore(doc.id, 'ponctuel sans effet sur les dates', { numero: acte.numero, date: acte.date, objet: acte.objet })
     stats.ignores++; log(`${dept} ignoré : ponctuel (${acte.objet})`); return null
   }
-  // Lectures indépendantes du même texte : seules les périodes sur lesquelles une majorité s'accorde sont retenues.
+  // Lectures indépendantes du même texte : tout est gardé, les périodes sans majorité sont signalées (src/accord.ts).
   // Une lecture supplémentaire en panne est ignorée (tracée) ; il en faut au moins deux pour parler d'accord.
   let premiere = await lire(d.texte)
   let isolees: string[] = []
@@ -177,7 +177,8 @@ async function lireDocument(deps: DepsLectureClaude, doc: DocumentEnBase, stats:
       const prouvee = (p: PeriodeLue) => verifierPreuves({ ...premiere.sortie, periodes: [p], suppressions: [] }, pages, saison).ok
       const accord = accorderLectures(lectures, prouvee)
       premiere = { ...premiere, sortie: accord.sortie }
-      isolees = accord.isolees.map(l => `lecture isolée, non retenue : ${l}`)
+      isolees = accord.isolees.map(l => `période à vérifier, lectures en désaccord : ${l}`)
+      notes.push(...accord.modesDifferents.map(l => `mode de chasse différent selon les lectures : ${l}`))
       notes.push(`${lectures.length} lectures du texte : ${accord.unanimes} période(s) unanime(s), ${accord.majoritaires} majoritaire(s), ${accord.isolees.length} isolée(s)`)
     } else notes.push('une seule lecture du texte aboutie : aucun accord possible')
   }
