@@ -1,11 +1,31 @@
 {
-  "genereLe": "2026-12-21T13:15:41.848Z",
+  "genereLe": "2026-12-28T15:34:38.781Z",
   "periodeJours": 7,
-  "sourcesEnPanne": 5,
+  "saison": "2026-2027",
+  "alertes": [
+    "99 source(s) sur 136 sans visite réussie depuis plus de 14 jours : la collecte ne passe plus (accès français ?)"
+  ],
+  "sources": {
+    "actives": 136,
+    "enPanne": 3,
+    "muettes": 99,
+    "fichiersDirects": 0
+  },
   "documents7j": {
-    "total": 0,
-    "parStatut": {},
-    "parType": {}
+    "total": 448,
+    "parStatut": {
+      "a_extraire": 348,
+      "a_lire": 94,
+      "ignore": 6
+    },
+    "parType": {
+      "indetermine": 402,
+      "esod": 14,
+      "hors_sujet": 3,
+      "ponctuel": 17,
+      "annuel": 9,
+      "modificatif": 3
+    }
   },
   "propositions7j": {
     "total": 0,
@@ -17,7 +37,17 @@
     "cache_creation": 0,
     "cache_read": 0
   },
-  "deferes": [
-    "couverture des départements sans arrêté annuel en campagne (1er juin / 15 juillet)"
-  ]
+  "stock": {
+    "aLire": 442,
+    "enRetard": 0,
+    "enAttente": 59,
+    "enErreur": 0,
+    "propositionsATrancher": 34
+  },
+  "couverture": {
+    "departements": 95,
+    "signes": 95,
+    "projets": 0,
+    "sansArrete": 0
+  }
 }
