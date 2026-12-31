@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { classer, extraireMetadonnees, departementDuTexte, departementsDuTexte, garde } from './classement.ts'
+import { classer, extraireMetadonnees, departementDuTexte, departementsDuTexte, garde, ressembleAUnActe } from './classement.ts'
 
 const fx = (f: string) => JSON.parse(readFileSync(new URL(`./__fixtures__/${f}`, import.meta.url), 'utf8'))
 const texte54 = fx('54-ap.texte.json').pages.map((p: any) => p.texte).join('\n')
@@ -46,6 +46,16 @@ describe('classer', () => {
   })
   it('le mot chasse en passant ne fait pas un acte chasse', () => {
     expect(classer('', 'Arrêté portant interdiction de circulation ; sont exclus les véhicules de la fédération des chasseurs')).toBe('indetermine')
+  })
+})
+describe('ressembleAUnActe', () => {
+  it('actes signés, projets, extraits et textes sans autorité visible', () => {
+    for (const t of [texte54, texte69, '— ARRETE —', 'PROJET D’ARRÊTÉ relatif à la chasse', '   Extrait de l’Arrêté du 2 juin 2026', 'Article 1 - ouverture générale', 'vu le code de l’environnement', 'La Préfète du Lot']) expect(ressembleAUnActe('', t)).toBe(true)
+    expect(ressembleAUnActe('Arrêté du 2 juin 2026', 'sanglier 1er juin')).toBe(true)
+  })
+  it('formulaire, notice, assurance : pas un acte, même s’ils parlent de dates de chasse', () => {
+    expect(ressembleAUnActe('Formulaire-demande-battue-anticipee-26-27', 'Demande de battue anticipée\nOuverture et clôture de la chasse fixées par arrêté préfectoral\nSociété de chasse : ……')).toBe(false)
+    expect(ressembleAUnActe('Souscription-assurance-CHIENS', 'Garantie des chiens de chasse\nSaison 2026-2027')).toBe(false)
   })
 })
 describe('extraireMetadonnees', () => {

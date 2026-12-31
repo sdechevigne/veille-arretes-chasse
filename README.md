@@ -5,7 +5,7 @@ Veille automatique des arrêtés préfectoraux de chasse pour Mes Chasses.
 ## Fonctionnement
 
 1. **Collecte** (GitHub Actions, chaque jour de mars à septembre, le lundi le reste de l'année) : parcours des pages officielles (préfectures, recueils des actes administratifs, fédérations de chasseurs). Chaque PDF reçoit une empreinte SHA-256 ; un document déjà connu n'est pas retraité ; l'original est archivé dans R2.
-2. **Lecture mécanique** (même job) : texte (natif ou OCR), type d'acte, département, numéro, date. La **saison est lue dans l'acte** (son objet), jamais déduite de la date du jour ; sans saison écrite, c'est la saison de campagne (bascule au 1er avril). Les documents pertinents vont dans la file `a_lire`, les autres sont ignorés avec leur motif.
+2. **Lecture mécanique** (même job) : texte (natif ou OCR), type d'acte, département, numéro, date. La **saison est lue dans l'acte** (son objet), jamais déduite de la date du jour ; sans saison écrite, c'est la saison de campagne (bascule au 1er avril). Les documents pertinents vont dans la file `a_lire`, les autres sont ignorés avec leur motif. Un document sans aucune marque d'acte officiel (formulaire, notice, carte, assurance) est ignoré, sauf si son texte est mal reconnu.
 3. **Lecture Claude** (machine Manta, chaque nuit) : chaque document de la file est lu à partir d'un dossier minimal ; chaque date doit être prouvée par une citation retrouvée dans le texte (contrôle C1), puis la base applique ses propres contrôles (C2 à C6) et décide : publiée, publiée avec note, ou en attente de vérification.
 4. **Alertes** : webhook Manta signé (HMAC-SHA256). Propositions à vérifier, passage de nuit en échec, **collecte incomplète**, et bilan du lundi.
 

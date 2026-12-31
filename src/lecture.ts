@@ -4,7 +4,7 @@ import { messageTentative, PREFIXE_ERREUR_MECANIQUE, TENTATIVES_MAX, tentativesL
 import { decouperArticles, saisonsEntete } from './articles.ts'
 import { lirePage, qualiteDocument, type OutilsPdf } from './pdf.ts'
 import { lireSommaire, decouperParEntetes, actesChasse, pagesAOcr, type Acte } from './recueil.ts'
-import { classer, extraireMetadonnees, garde } from './classement.ts'
+import { classer, extraireMetadonnees, garde, ressembleAUnActe } from './classement.ts'
 import type { PageTexte } from './types.ts'
 
 export interface DepsLecture { depot: Depot; archive: Archive; outils: OutilsPdf; noms: Record<string, string>; fichierTemp: (octets: Buffer) => Promise<{ chemin: string; liberer: () => void }>; now?: () => Date; log?: (l: string) => void }
@@ -15,6 +15,7 @@ export interface OptionsLecture {
 }
 export interface StatsLecture { traites: number; aLire: number; ignores: number; erreurs: number; pagesOcr: number; arretPrecoce: boolean }
 const SEUIL_RECUEIL = 30
+const MOTIF_PAS_UN_ACTE = 'pas un acte officiel (formulaire, notice, carte…)'
 const PAGES_MAX_PAR_DOCUMENT = 150
 const MS_PAR_PAGE = 8000 // estimation prudente (OCR) du temps de lecture d'une page
 // Titre « nu » de sommaire (« Arrêté DDT-SEN-2026-45 ») : une fois retirés arrêté, n°, préfectoral, chiffres, tirets et slashs, il ne dit plus rien de l'objet.
@@ -96,6 +97,11 @@ export async function lireMecaniquement(deps: DepsLecture, o: OptionsLecture = {
       if ('motif' in g) { await deps.depot.majLecture(doc.id, { type_detecte: 'indetermine', numero_acte: null, date_acte: null, objet: null, qualite_texte: qualiteDocument(pagesRetenues), pages_retenues: retenues, statut: 'ignore', motif_ignore: g.motif, texte_r2_key: null }); stats.ignores++; log(`${doc.departement} ignoré : ${g.motif}`); continue }
       const type = classer(titre, texte)
       if (type === 'hors_sujet') { await deps.depot.majLecture(doc.id, { type_detecte: 'hors_sujet', numero_acte: null, date_acte: null, objet: null, qualite_texte: qualiteDocument(pagesRetenues), pages_retenues: retenues, statut: 'ignore', motif_ignore: 'hors sujet (pas de lexique chasse)', texte_r2_key: null }); stats.ignores++; continue }
+      // Formulaires, notices, assurances des pages de fédérations : jamais envoyés à la lecture. Un texte mal reconnu (OCR douteux) garde sa chance.
+      if (qualiteDocument(pagesRetenues) !== 'ocr_douteux' && !ressembleAUnActe(titre, texte)) {
+        await deps.depot.majLecture(doc.id, { type_detecte: 'hors_sujet', numero_acte: null, date_acte: null, objet: null, qualite_texte: qualiteDocument(pagesRetenues), pages_retenues: retenues, statut: 'ignore', motif_ignore: MOTIF_PAS_UN_ACTE, texte_r2_key: null })
+        stats.ignores++; log(`${doc.departement} ignoré : ${MOTIF_PAS_UN_ACTE} (${titre})`); continue
+      }
       const meta = extraireMetadonnees(texte)
       // La saison se fixe ici, avant toute clé d'archive du texte et des images : les étapes suivantes relisent `doc.saison`.
       const saison = saisonDeLActe(pagesRetenues, doc.saison)

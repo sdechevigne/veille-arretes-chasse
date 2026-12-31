@@ -49,6 +49,11 @@ export function classer(titre: string, texte: string): TypeDetecte {
   return 'indetermine'
 }
 
+// Marques d'un acte officiel en début de ligne : « Arrêté… », « ARRÊTE », « Vu… », « Article 1 », ou l'autorité (« Le préfet de… »).
+const RE_ACTE = /^[^\w\n]*(?:(?:projet d'|extrait de l')?arrete(?:nt)?|vu|article\s*(?:1(?:er)?|premier|ier))\b|^.{0,40}\bprefete?\b/m
+/** Faux pour un formulaire, une notice, une carte ou un contrat d'assurance : aucune marque d'acte, ni dans le titre ni dans le texte. */
+export const ressembleAUnActe = (titre: string, texte: string): boolean => RE_ACTE.test(sansAccents(`${titre}\n${texte}`).toLowerCase())
+
 const ALT_MOIS = [...Object.keys(MOIS), ...Object.keys(MOIS_ABREGES)].join('|')
 const numeroMois = (m: string) => MOIS[m] ?? MOIS_ABREGES[m]
 // Signature lisible : « le 12 mai 2026 », « le 2 3 JUIN 2026 » (jour coupé par l'OCR), « le {6 AVR. 2026 » (jour incertain), « le 12/05/2026 ».

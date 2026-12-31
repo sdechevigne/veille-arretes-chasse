@@ -40,6 +40,14 @@ describe('lireMecaniquement', () => {
     const b = await docTest([`PRÉFET DE L'INDRE\nArrêté ouverture et clôture de la chasse 2026-2027 ${long('vu')}`])
     expect(b.doc.statut_traitement).toBe('ignore'); expect(b.doc.erreur).toMatch(/département/)
   })
+  it('formulaire de fédération → ignore avec motif, rien à lire ; le même texte mal reconnu (OCR douteux) reste à lire', async () => {
+    const formulaire = `Demande de battue anticipée, ouverture et clôture de la chasse 2026-2027 ${long('société')}`
+    const a = await docTest([formulaire])
+    expect(a.doc).toMatchObject({ statut_traitement: 'ignore', type_detecte: 'hors_sujet', texte_r2_key: null }); expect(a.doc.erreur).toMatch(/pas un acte officiel/)
+    expect(a.stats).toMatchObject({ aLire: 0, ignores: 1, erreurs: 0 })
+    const b = await docTest([`${formulaire} le 01/06/2026`], false)
+    expect(b.doc.qualite_texte).toBe('ocr_douteux'); expect(b.doc.statut_traitement).toBe('a_lire')
+  })
   it('recueil avec sommaire : seules les pages des actes chasse sont lues', async () => {
     const pages = Array.from({ length: 40 }, (_, i) => `page ${i + 1} ${long('texte')}`)
     pages[0] = `RECUEIL DES ACTES ADMINISTRATIFS 50-2026-160\nSOMMAIRE\nArrêté portant ouverture et clôture de la chasse 2026-2027 ........ 10\nArrêté portant réglementation de la pêche ........ 20\nArrêté portant médaille ........ 30\n${long('s')}`
